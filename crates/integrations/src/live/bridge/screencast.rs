@@ -4,6 +4,7 @@ use crate::{
     live::{
         Accent, Activity, Caption, Control, Feed, Glyph, Origin, Urgency,
         bridge::{Bridge, FirstSeen},
+        island::recording,
     },
     screencast::{ScreencastCommand, ScreencastState},
 };
@@ -39,6 +40,10 @@ impl Bridge for ScreencastBridge {
                 .detail("App", cast.app.as_str())
                 .detail("Sees", cast.label.as_str())
                 .controls([Control::Stop])
+            })
+            .map(|activity| {
+                let island = recording(&activity);
+                activity.island(island)
             })
             .collect()
     }

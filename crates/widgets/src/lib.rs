@@ -20,7 +20,8 @@ mod wifi;
 mod arrangement;
 
 pub use arrangement::Arrangement;
-pub use popup::{AfterAction, PopupAction, PopupSpec};
+pub use live::IslandFace;
+pub use popup::{AfterAction, PanelMaterial, PopupAction, PopupSpec};
 pub use remote::Surface;
 
 use crownbar_integrations::{
@@ -256,6 +257,12 @@ pub trait BarWidget {
     /// A plugin's surface, drawn from the trees crownplugind sent rather than
     /// from a label and a glyph.
     fn plugin_surface(&self) -> Option<&Surface> {
+        None
+    }
+
+    /// A live activity's island, drawn from its regions rather than from a
+    /// label and a glyph.
+    fn island(&self) -> Option<IslandFace> {
         None
     }
 

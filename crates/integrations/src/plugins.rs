@@ -9,11 +9,18 @@
 //! growing pause; on reconnecting it attaches afresh, since a restarted daemon
 //! knows nothing of the last session. Events for a daemon that is not there
 //! are dropped: a click on a pill that no longer exists asks for nothing.
+//!
+//! Live activities come the same way, apart from the surfaces. A daemon that
+//! does not know them answers `attach_live` with an error; the bar then shows
+//! no plugin activities and keeps the connection.
 
 use std::sync::Arc;
 
 use crownos_ipc::adapter::tokio::AsyncClient;
-use crownplugin_proto::{Host, RemoteSurface, Snapshot, SurfaceKey, UiEvent, plugind};
+use crownplugin_proto::{
+    Host, LiveKey, LiveSnapshot, RemoteActivity, RemoteSurface, Snapshot, SurfaceKey, UiEvent,
+    plugind,
+};
 use tokio::time::Instant;
 
 use crate::{
@@ -28,6 +35,8 @@ pub struct PluginsState {
     pub session: u64,
     /// What the daemon has for the bar; empty while it is down.
     pub surfaces: Vec<Arc<RemoteSurface>>,
+    /// The live activities plugins show; empty while the daemon is down.
+    pub activities: Vec<Arc<RemoteActivity>>,
 }
 
 impl PluginsState {
@@ -48,6 +57,12 @@ pub enum PluginsCommand {
     },
     /// A plugin's panel opened or closed.
     Popup { surface: SurfaceKey, open: bool },
+    /// The user acted on revision `rev` of a live activity.
+    LiveEvent {
+        key: LiveKey,
+        rev: u32,
+        event: UiEvent,
+    },
 }
 
 pub type Channel = crate::bus::Channel<PluginsState, PluginsCommand>;
@@ -61,8 +76,8 @@ pub async fn run(backend: Backend<PluginsState, PluginsCommand>) {
     let mut backoff = Backoff::default();
     loop {
         let started = Instant::now();
-        if let Some((client, snapshot)) = connect().await
-            && !session(&publish, &mut commands, client, snapshot).await
+        if let Some((client, attached)) = connect().await
+            && !session(&publish, &mut commands, client, attached).await
         {
             return;
         }
@@ -74,15 +89,26 @@ pub async fn run(backend: Backend<PluginsState, PluginsCommand>) {
     }
 }
 
+/// What the bar holds right after attaching.
+struct Attached {
+    surfaces: Snapshot,
+    live: LiveSnapshot,
+}
+
 /// Subscribe first, then attach, so no change lands between the two unseen.
-async fn connect() -> Option<(AsyncClient, Snapshot)> {
+async fn connect() -> Option<(AsyncClient, Attached)> {
     let mut client = AsyncClient::new(plugind::Client::connect().ok()?.into_inner()).ok()?;
     client.subscribe::<plugind::BarChanged>().await.ok()?;
-    let snapshot = client
+    client.subscribe::<plugind::LiveChanged>().await.ok()?;
+    let surfaces = client
         .call::<plugind::attach>(&plugind::attach { host: Host::Bar }, Vec::new())
         .await
         .ok()?;
-    Some((client, snapshot))
+    let live = client
+        .call::<plugind::attach_live>(&plugind::attach_live {}, Vec::new())
+        .await
+        .unwrap_or_default();
+    Some((client, Attached { surfaces, live }))
 }
 
 /// Pump one connection until it breaks. Returns whether the bar is still there.
@@ -90,12 +116,16 @@ async fn session(
     publish: &Publisher<PluginsState>,
     commands: &mut Commands<PluginsCommand>,
     mut client: AsyncClient,
-    attached: Snapshot,
+    attached: Attached,
 ) -> bool {
-    let mut revision = attached.revision;
+    let mut revisions = Revisions {
+        surfaces: attached.surfaces.revision,
+        live: attached.live.revision,
+    };
     publish.edit(|state| {
         state.session = state.session.wrapping_add(1);
-        state.surfaces = shared(attached.surfaces);
+        state.surfaces = shared(attached.surfaces.surfaces);
+        state.activities = shared(attached.live.activities);
         true
     });
 
@@ -111,32 +141,51 @@ async fn session(
                 if pumped.is_err() {
                     return true;
                 }
-                drain(publish, &mut client, &mut revision);
+                drain(publish, &mut client, &mut revisions);
             }
         }
     }
 }
 
-/// Only the newest snapshot matters, and only if it is newer than what the
-/// bar holds — an event queued before `attach` answered may be older.
-fn drain(publish: &Publisher<PluginsState>, client: &mut AsyncClient, revision: &mut u64) {
+/// The newest snapshot of each kind the bar holds.
+struct Revisions {
+    surfaces: u64,
+    live: u64,
+}
+
+/// Only the newest snapshot of each kind matters, and only if it is newer
+/// than what the bar holds — an event queued before an attach answered may
+/// be older.
+fn drain(publish: &Publisher<PluginsState>, client: &mut AsyncClient, revisions: &mut Revisions) {
     let inbox = client.client_mut();
-    let mut newest = None;
+    let mut surfaces = None;
     while let Some(changed) = inbox.next_event::<plugind::BarChanged>() {
-        newest = Some(changed.snapshot);
+        surfaces = Some(changed.snapshot);
     }
-    let Some(snapshot) = newest.filter(|snapshot| snapshot.revision > *revision) else {
+    let mut live = None;
+    while let Some(changed) = inbox.next_event::<plugind::LiveChanged>() {
+        live = Some(changed.snapshot);
+    }
+    let surfaces = surfaces.filter(|snapshot| snapshot.revision > revisions.surfaces);
+    let live = live.filter(|snapshot| snapshot.revision > revisions.live);
+    if surfaces.is_none() && live.is_none() {
         return;
-    };
-    *revision = snapshot.revision;
+    }
     publish.edit(|state| {
-        state.surfaces = shared(snapshot.surfaces);
+        if let Some(snapshot) = surfaces {
+            revisions.surfaces = snapshot.revision;
+            state.surfaces = shared(snapshot.surfaces);
+        }
+        if let Some(snapshot) = live {
+            revisions.live = snapshot.revision;
+            state.activities = shared(snapshot.activities);
+        }
         true
     });
 }
 
-fn shared(surfaces: Vec<RemoteSurface>) -> Vec<Arc<RemoteSurface>> {
-    surfaces.into_iter().map(Arc::new).collect()
+fn shared<T>(items: Vec<T>) -> Vec<Arc<T>> {
+    items.into_iter().map(Arc::new).collect()
 }
 
 async fn send(client: &mut AsyncClient, command: PluginsCommand) -> Result<(), crownos_ipc::Error> {
@@ -162,10 +211,19 @@ async fn send(client: &mut AsyncClient, command: PluginsCommand) -> Result<(), c
                 .notify::<plugind::popup>(&plugind::popup { surface, open }, Vec::new())
                 .await
         }
+        PluginsCommand::LiveEvent { key, rev, event } => {
+            client
+                .notify::<plugind::live_event>(&plugind::live_event { key, rev, event }, Vec::new())
+                .await
+        }
     }
 }
 
 /// The daemon is gone, and its pills with it.
 fn offline(publish: &Publisher<PluginsState>) {
-    publish.edit(|state| !std::mem::take(&mut state.surfaces).is_empty());
+    publish.edit(|state| {
+        let surfaces = !std::mem::take(&mut state.surfaces).is_empty();
+        let activities = !std::mem::take(&mut state.activities).is_empty();
+        surfaces || activities
+    });
 }

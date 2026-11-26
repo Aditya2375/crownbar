@@ -77,7 +77,10 @@ fn body(bar: Bar) -> impl View {
         // whole px, and a body between them would leave a sliver of either
         // along its far edges while it moves.
         let shape = move |runtime: &mut Runtime| frame.with(runtime, |frame| frame.bounds.round());
-        provide_derived_theme(cx, move |runtime| bar.palette.get(runtime).panel_theme);
+        let made_of = bar.popup.material;
+        provide_derived_theme(cx, move |runtime| {
+            bar.palette.get(runtime).panel(made_of.get(runtime)).1
+        });
         zstack((sheen(bar, RIM), rows_layer(bar)))
             .absolute()
             .left(bind(move |runtime| shape(runtime).x0 as f32))
@@ -94,7 +97,8 @@ fn body(bar: Bar) -> impl View {
                 read(runtime, |frame| frame.perspective)
             }))
             .bg(bind(move |runtime| {
-                let body = bar.palette.get(runtime).glass.body;
+                let (glass, _) = bar.palette.get(runtime).panel(made_of.get(runtime));
+                let body = glass.body;
                 let solid = theme::opaque(body);
                 if blurred.get(runtime) {
                     solid.lerp(body, frame.with(runtime, |frame| frame.glass))
@@ -139,6 +143,7 @@ fn rows_layer(bar: Bar) -> impl View {
                         .unwrap_or_default();
                     let shape = (rows::height(&spec), rows::sizes_itself(&spec));
                     set_if_changed(runtime, declared, shape);
+                    set_if_changed(runtime, bar.popup.material, spec.material);
                     set_if_changed(runtime, rows, rows::keyed(spec));
                 });
                 cx.effect(move |runtime| {

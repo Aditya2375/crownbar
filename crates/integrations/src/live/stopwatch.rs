@@ -109,7 +109,7 @@ impl LiveSource for StopwatchSource {
             let request = match signal {
                 Signal::Input(request) => Some(request),
                 Signal::Steer(Steer::Control(_, control)) => request(control),
-                Signal::Steer(Steer::Seek(..)) => None,
+                Signal::Steer(Steer::Seek(..) | Steer::Event(..)) => None,
             };
             if let Some(request) = request {
                 let now = Instant::now();

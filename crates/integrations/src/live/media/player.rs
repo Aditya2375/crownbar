@@ -57,6 +57,7 @@ pub(super) struct Track {
     pub(super) length: Option<Duration>,
     pub(super) playing: bool,
     pub(super) read_at: Instant,
+    pub(super) art: Option<String>,
 }
 
 /// One MPRIS player on the session bus.
@@ -113,6 +114,7 @@ impl MprisPlayer {
             length: track.length_us.map(Duration::from_micros),
             playing: state == PlaybackState::Playing,
             read_at: Instant::now(),
+            art: track.art,
         })
     }
 

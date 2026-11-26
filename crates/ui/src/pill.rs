@@ -1,10 +1,11 @@
 //! One widget on the bar: a fully rounded capsule around its glyph and label.
 //!
 //! The capsule's fill fades in under the pointer and stays on while the
-//! widget's panel is up; the label shifts under the pointer alone. A live
-//! activity's capsule is a chip with a wash of its own, strengthened the same
-//! way. All of it is transitions the render thread runs, so hovering costs the
-//! UI thread one signal write.
+//! widget's panel is up; the label shifts under the pointer alone. A tinted
+//! pill is a chip with a wash of its own, strengthened the same way, and a
+//! live activity's capsule is its island: black, the same over any
+//! wallpaper, deepened the same way. All of it is transitions the render
+//! thread runs, so hovering costs the UI thread one signal write.
 
 mod chip;
 
@@ -17,15 +18,15 @@ use crownui::{
         keyed, show, text, vstack,
     },
 };
-use kurbo::Point;
+use kurbo::{Affine, Point};
 
 use crate::{
     frames::animate,
-    icons, popup, remote,
-    scene::Scene,
+    icons, island, popup, remote,
+    scene::{Fill, Scene},
     state::Bar,
-    theme::{FONT_SIZE, FONT_WEIGHT, Ink, PILL_PAD_X, PillState},
-    util::pixel::snap_span,
+    theme::{FONT_SIZE, FONT_WEIGHT, HIGHLIGHT_DROP, Ink, PILL_PAD_X, PillState},
+    util::{capsule::capsule_crescent, pixel::snap_span},
 };
 use crownbar_widgets::{Icon, animation::SpringProfile, bit};
 
@@ -73,7 +74,12 @@ impl Kind for PillKind {
         let lit = cx.memo(move |runtime| hovered.get(runtime));
         let icon = cx.memo(move |runtime| bar.read(runtime, index, |widget| widget.icon()));
         let rect = cx.observe_rect(node);
+        bar.pills.update(cx, |pills| {
+            pills.rects.insert(index, rect);
+        });
         let accent = cx.memo(move |runtime| bar.read(runtime, index, |widget| widget.accent()));
+        let is_island =
+            cx.memo(move |runtime| bar.read(runtime, index, |widget| widget.island().is_some()));
         let ink = cx.memo(move |runtime| {
             let rect = rect.get(runtime);
             let span = bar.span_of(runtime, rect);
@@ -100,15 +106,22 @@ impl Kind for PillKind {
             cx.add_listener(node, listener);
         }
         cx.bind_style(node, move |runtime| {
-            let fill = bar
-                .palette
-                .get(runtime)
-                .pill_fill(state.get(runtime), accent.get(runtime));
+            let palette = bar.palette.get(runtime);
+            let fill = match is_island.get(runtime) {
+                true => palette.island.fill(state.get(runtime)),
+                false => palette.pill_fill(state.get(runtime), accent.get(runtime)),
+            };
             StyleProp::Background(Some(fill))
         });
         cx.bind_style(node, move |runtime| {
-            let chips = bar.palette.get(runtime).chips;
-            StyleProp::Shadow(accent.get(runtime).map(|accent| chips.look(accent).shadow))
+            let palette = bar.palette.get(runtime);
+            let shadow = match is_island.get(runtime) {
+                true => Some(palette.island.shadow),
+                false => accent
+                    .get(runtime)
+                    .map(|accent| palette.chips.look(accent).shadow),
+            };
+            StyleProp::Shadow(shadow)
         });
 
         let label =
@@ -117,9 +130,11 @@ impl Kind for PillKind {
             node,
             (
                 chip::wash(bar, accent, state),
+                rim(bar, is_island),
                 glyph(bar, icon, ink, rect),
                 label_view(icon, label, lit, ink),
                 plugin(bar, index, lit, ink),
+                island_view(bar, index),
             ),
         );
     }
@@ -205,6 +220,51 @@ fn plugin(bar: Bar, index: usize, lit: Memo<bool>, ink: Memo<Ink>) -> impl View 
                 })
             });
             surface.map_or_else(nothing, |surface| remote::pill(cx, bar, &surface, lit, ink))
+        },
+    )
+    .h_full()
+}
+
+/// The light along an island's top inside edge.
+fn rim(bar: Bar, is_island: Memo<bool>) -> impl View {
+    show(
+        bind(move |runtime| is_island.get(runtime)),
+        move || {
+            canvas(move |runtime, size, list| {
+                let color = bar.palette.get(runtime).island.rim;
+                let bounds =
+                    kurbo::Rect::new(0.0, 0.0, f64::from(size.width), f64::from(size.height));
+                let crescent = capsule_crescent(bounds, HIGHLIGHT_DROP);
+                Scene::new(list).fill(Fill::NonZero, Affine::IDENTITY, color, None, &crescent);
+            })
+            .absolute()
+            .inset(0.0)
+            .pointer_events_none()
+            .boxed()
+        },
+        nothing,
+    )
+}
+
+/// A live activity's chip: its island, rebuilt only when the island or how
+/// it is shown changes.
+fn island_view(bar: Bar, index: usize) -> impl View {
+    keyed(
+        move |runtime| {
+            bar.read(runtime, index, |widget| {
+                widget.island().map(|face| face.version())
+            })
+        },
+        move |cx, version| {
+            let face = version.and_then(|_| {
+                bar.state.with(cx, |state| {
+                    state
+                        .widgets
+                        .widget(index)
+                        .and_then(|widget| widget.island())
+                })
+            });
+            face.map_or_else(nothing, |face| island::chip(bar, face))
         },
     )
     .h_full()

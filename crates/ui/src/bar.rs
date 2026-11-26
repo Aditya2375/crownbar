@@ -97,7 +97,8 @@ fn slot_row(bar: Bar, slot: WidgetSlot, widgets: Vec<(usize, String)>) -> impl V
                         widget.visible()
                             && (!widget.label().is_empty()
                                 || !matches!(widget.icon(), Icon::None)
-                                || widget.plugin_surface().is_some())
+                                || widget.plugin_surface().is_some()
+                                || widget.island().is_some())
                     })
                 }),
                 move || pill(bar, index, id.clone()),

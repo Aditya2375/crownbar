@@ -16,7 +16,8 @@ const UNDERGLOW: f32 = 0.6;
 
 pub fn sheen(bar: Bar, rim: f32) -> impl View {
     canvas(move |runtime, size, list| {
-        let glass = bar.palette.get(runtime).glass;
+        let material = bar.popup.material.get(runtime);
+        let (glass, _) = bar.palette.get(runtime).panel(material);
         let radius = bar.popup.frame.with(runtime, |frame| frame.radius as f32);
         paint(list, size, &glass, radius, rim);
     })

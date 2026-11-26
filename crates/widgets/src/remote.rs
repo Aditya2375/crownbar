@@ -113,6 +113,7 @@ impl BarWidget for RemoteWidget {
             .as_ref()
             .filter(|surface| surface.remote.popup.is_some())?;
         Some(PopupSpec {
+            material: crate::popup::PanelMaterial::Glass,
             rows: vec![Row::Remote(surface.clone())],
         })
     }
@@ -155,6 +156,7 @@ mod tests {
                 popup: popup.map(tree),
                 lock_slot: None,
             })],
+            ..PluginsState::default()
         }
     }
 

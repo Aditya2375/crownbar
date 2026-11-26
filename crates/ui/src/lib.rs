@@ -11,6 +11,7 @@ mod backdrop;
 mod bar;
 mod frames;
 mod icons;
+mod island;
 mod pill;
 mod popup;
 mod probe;

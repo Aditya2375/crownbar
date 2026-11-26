@@ -21,6 +21,7 @@ use crate::{
     live::{
         Accent, Activity, Control, Feed, Glyph, LiveSource, Origin, Progress, Signal, Steer,
         Urgency,
+        island::{self, NowPlaying},
     },
     util::deadline::sleep_until,
 };
@@ -90,6 +91,7 @@ async fn follow(feed: &mut Feed<Infallible>) -> zbus::Result<()> {
             signal = feed.next() => match signal {
                 Some(Signal::Steer(Steer::Control(_, control))) => players.control(control).await,
                 Some(Signal::Steer(Steer::Seek(_, fraction))) => players.seek(fraction).await,
+                Some(Signal::Steer(Steer::Event(..))) => {}
                 Some(Signal::Input(never)) => match never {},
                 None => return Ok(()),
             },
@@ -132,10 +134,21 @@ fn activity(feed: &Feed<Infallible>, track: &Track) -> Activity {
             activity = activity.detail(label, value.as_str());
         }
     }
-    match track.length {
+    let activity = match track.length {
         Some(_) => activity.seekable(),
         None => activity,
-    }
+    };
+    let island = island::media(
+        &activity,
+        &NowPlaying {
+            title: &track.title,
+            artist: &track.artist,
+            art: track.art.as_deref(),
+            playing: track.playing,
+            length: track.length,
+        },
+    );
+    activity.island(island)
 }
 
 async fn watch(

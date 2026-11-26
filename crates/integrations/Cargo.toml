@@ -20,6 +20,7 @@ crownotify.workspace = true
 crownlink-linux.workspace = true
 # crownplugind's wire contract.
 crownplugin-proto.workspace = true
+crownplugin-view.workspace = true
 # The workspace-mode and brightness protocols, generated from CrownOS's own XML.
 crownos-protocols.workspace = true
 suja-proto.workspace = true

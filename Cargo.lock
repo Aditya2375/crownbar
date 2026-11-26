@@ -626,6 +626,7 @@ dependencies = [
  "crownos-protocols",
  "crownotify",
  "crownplugin-proto",
+ "crownplugin-view",
  "futures-util",
  "log",
  "nmrs",
@@ -774,9 +775,12 @@ dependencies = [
  "crownplugin-view",
  "geometry",
  "graphics",
+ "motion",
  "reactive",
+ "semantics",
  "view",
  "widgets",
+ "windowing",
 ]
 
 [[package]]

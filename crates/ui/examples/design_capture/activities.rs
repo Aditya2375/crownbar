@@ -9,6 +9,7 @@ use std::{
 use crownbar_integrations::live::{
     Accent, Activity, ActivityKey, Board, Caption, Control, Glyph, LiveState, Origin, Progress,
     Urgency,
+    island::{self, NowPlaying},
 };
 
 fn key(origin: Origin, id: &str) -> ActivityKey {
@@ -19,6 +20,21 @@ fn key(origin: Origin, id: &str) -> ActivityKey {
 }
 
 fn now_playing(now: Instant) -> Activity {
+    let track = track(now);
+    let island = island::media(
+        &track,
+        &NowPlaying {
+            title: "Midnight City",
+            artist: "M83",
+            art: None,
+            playing: true,
+            length: Some(Duration::from_secs(243)),
+        },
+    );
+    track.island(island)
+}
+
+fn track(now: Instant) -> Activity {
     Activity::new(key(Origin::Media, "media"), Glyph::Music, "Spotify")
         .headline("Midnight City · M83")
         .accent(Accent::Green)
@@ -34,6 +50,12 @@ fn now_playing(now: Instant) -> Activity {
 }
 
 fn timer(now: Instant) -> Activity {
+    let tea = tea(now);
+    let island = island::countdown(&tea);
+    tea.island(island)
+}
+
+fn tea(now: Instant) -> Activity {
     let until = now + Duration::from_secs(7 * 60 + 42);
     Activity::new(key(Origin::Timer, "tea"), Glyph::Timer, "Tea")
         .accent(Accent::Amber)

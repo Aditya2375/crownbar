@@ -15,7 +15,7 @@ use tokio::sync::watch;
 use crate::{
     app_config::exclusive_zone,
     frames::animate,
-    popup,
+    island, popup,
     state::Bar,
     wallpaper::{self, Backdrop},
 };
@@ -47,6 +47,7 @@ fn services_changed(cx: &mut Cx, bar: Bar) {
     bar.touch(cx, changed);
     animate(cx, bar, changed);
     bar.restate_stale_panel(cx);
+    island::alert::raise(cx, bar);
     // Caffeine's inhibitor is a Wayland object on the bar's own surface, so
     // the intent the service holds is turned into one here.
     let supported = cx
@@ -64,6 +65,7 @@ fn tick(cx: &mut Cx, bar: Bar) {
     cx.spawn(
         async move { tokio::time::sleep(wait).await },
         move |cx, ()| {
+            bar.now.set(cx, crownbar_integrations::live::now_millis());
             let changed = bar.state.update(cx, |state| state.widgets.tick());
             bar.touch(cx, changed);
             popup::poll(cx, bar);

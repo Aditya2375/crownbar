@@ -121,6 +121,7 @@ impl Services {
             screencast: screencast.tap(),
             caffeine: caffeine.tap(),
             crownlink: crownlink.tap(),
+            plugins: plugins.tap(),
         };
         rt.spawn(live::run(live_backend, bridges));
 

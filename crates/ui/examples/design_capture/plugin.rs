@@ -63,5 +63,6 @@ pub fn cpu_graph() -> Result<PluginsState> {
             }),
             lock_slot: None,
         })],
+        ..PluginsState::default()
     })
 }

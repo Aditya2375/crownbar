@@ -4,6 +4,7 @@
 
 mod activities;
 mod fixtures;
+mod islands;
 mod plugin;
 
 use std::time::{Duration, Instant};
@@ -32,6 +33,7 @@ const PANELS: &str = "Current build · Panels";
 const VARIANTS: &str = "Current build · Panel states";
 const LIVE_GROUP: &str = "Current build · Live activities";
 const PLUGINS: &str = "Current build · Plugins";
+const ISLANDS: &str = "Current build · Islands";
 
 /// What the CrownOS compositor offers a layer surface: glass, idle inhibition.
 fn crownos_capabilities() -> Capabilities {
@@ -531,6 +533,62 @@ fn capture_live(session: &mut Session) -> Result<()> {
     Ok(())
 }
 
+/// Plugin-drawn islands: each pair on the bar, then each panel open.
+fn capture_islands(session: &mut Session) -> Result<()> {
+    let settings = with_live(session.settings);
+    let crowded = || Snapshots {
+        live: islands::crowded(),
+        ..fixtures::everyday()
+    };
+    let mut app = mount(&settings, crowded(), false)?;
+    session.carrier.capture_state(
+        &mut app,
+        ISLANDS,
+        "Crowded bar",
+        "Four islands: the two most urgent compact, the others minimal",
+    )?;
+    drop(app);
+
+    let pairs = [
+        (
+            "Incoming call",
+            islands::incoming_call(),
+            "An avatar, the caller, and decline and answer buttons",
+        ),
+        (
+            "Transfer",
+            islands::transfer(),
+            "A filling ring with a stop button in it",
+        ),
+        (
+            "Directions",
+            islands::directions(),
+            "The next turn, its distance and the road",
+        ),
+        (
+            "Low battery",
+            islands::low_battery(),
+            "A reading in the danger tint",
+        ),
+        (
+            "Handoff",
+            islands::handoff(),
+            "A device moved away, with an undo button",
+        ),
+    ];
+    for (name, activity, description) in pairs {
+        let snapshots = || Snapshots {
+            live: islands::pair(activity.clone(), islands::handoff()),
+            ..fixtures::everyday()
+        };
+        let mut app = open(&settings, snapshots(), "live-1")?;
+        session
+            .carrier
+            .capture_state(&mut app, ISLANDS, name, description)?;
+    }
+    Ok(())
+}
+
 fn capture_plugins(session: &mut Session) -> Result<()> {
     let mut settings = session.settings.clone();
     settings.right.insert(0, plugin::ENTRY.to_owned());
@@ -571,6 +629,7 @@ fn main() -> Result<()> {
     capture_panels(&mut session)?;
     capture_panel_states(&mut session)?;
     capture_live(&mut session)?;
+    capture_islands(&mut session)?;
     capture_plugins(&mut session)?;
     let path = session.carrier.write(None)?;
     println!("{}", path.display());

@@ -1,7 +1,8 @@
 //! Plugin pills against a stand-in crownplugind: the tree arrives, its panel
 //! opens, what the user does goes back tagged with the tree it was done to,
-//! and the pills leave with the daemon. Then `bar.ron` is edited under the
-//! running bar, which rearranges itself.
+//! and the pills leave with the daemon. A plugin's live activity shows as an
+//! island chip whose panel's buttons go back to the plugin. Then `bar.ron` is
+//! edited under the running bar, which rearranges itself.
 //!
 //! Its own test binary, and one `#[test]`, because it points the process at a
 //! private runtime and config directory before anything reads them.
@@ -22,9 +23,13 @@ use crownbar_integrations::{Services, Wake};
 use crownconfig::Appearance;
 use crownos_ipc::{RemoteError, Server, ServiceBuilder};
 use crownplugin_proto::{
-    Decision, EntityInfo, HitKey, Host, LauncherSnapshot, LogLine, Node, NodeId, Part,
-    RemoteSurface, SettingValue, Snapshot, Source, SurfaceKey, Tree, UiEvent, plugind,
+    Alert, Decision, EntityInfo, HitKey, Host, LauncherSnapshot, LiveKey, LiveSnapshot, LogLine,
+    Node, NodeId, Part, Regions, RemoteActivity, RemoteSurface, SettingValue, Snapshot, Source,
+    SurfaceKey, Tint, Tree, UiEvent, Urgency,
+    island::{IslandNode, Region, RoundButtonSize},
+    plugind,
 };
+use crownplugin_view::Tone;
 use crowntest::{Role, TestApp, role};
 use view::{TaskExecutor, TaskFuture, TaskId};
 
@@ -35,6 +40,42 @@ const SURFACE: (f32, f32) = (1440.0, 900.0);
 enum Heard {
     Ui(SurfaceKey, u32, UiEvent),
     Popup(Part, bool),
+    Live(LiveKey, u32, UiEvent),
+}
+
+/// An incoming call: the caller on the chip, an answer button on the panel.
+fn call() -> RemoteActivity {
+    let mut regions = Regions::default();
+    regions.set(
+        Region::CompactLeading,
+        Some(Node::Text {
+            style: Vec::new(),
+            text: "Tim Cook".into(),
+        }),
+    );
+    regions.set(
+        Region::ExpandedTrailing,
+        Some(Node::Island(IslandNode::RoundButton {
+            id: NodeId(0),
+            icon: "phone".into(),
+            tone: Tone::Success,
+            size: RoundButtonSize::Large,
+            selected: false,
+        })),
+    );
+    RemoteActivity {
+        plugin: "test.call".into(),
+        id: "call".into(),
+        rev: 3,
+        title: "Tim Cook".into(),
+        urgency: Urgency::Attention,
+        tint: Tint::Green,
+        alert: Some(Alert {
+            token: 1,
+            hold: true,
+        }),
+        regions,
+    }
 }
 
 #[derive(Default)]
@@ -101,6 +142,17 @@ impl plugind::Handler for Daemon {
 
     fn popup(&mut self, surface: SurfaceKey, open: bool) {
         self.hear(Heard::Popup(surface.part, open));
+    }
+
+    fn attach_live(&mut self) -> Result<LiveSnapshot, RemoteError> {
+        Ok(LiveSnapshot {
+            revision: 1,
+            activities: vec![call()],
+        })
+    }
+
+    fn live_event(&mut self, key: LiveKey, rev: u32, event: UiEvent) {
+        self.hear(Heard::Live(key, rev, event));
     }
 
     fn list(&mut self) -> Result<Vec<EntityInfo>, RemoteError> {
@@ -267,7 +319,7 @@ fn a_plugin_pill_follows_its_daemon() {
     let daemon = thread::spawn(move || serve(server, daemon));
 
     let settings = BarSettings {
-        left: vec!["clock".into()],
+        left: vec!["clock".into(), "live".into()],
         right: vec![ENTRY.into(), "no-such-widget".into()],
         ..BarSettings::default()
     };
@@ -290,6 +342,9 @@ fn a_plugin_pill_follows_its_daemon() {
         |reading: &'static str| move |app: &mut TestApp| app.frame_snapshot().contains(reading);
 
     eventually(&mut app, &tasks, "the plugin's pill", shows("CPU 41%"));
+    eventually(&mut app, &tasks, "the call's alert open its panel", |app| {
+        app.exists(role(Role::Button).name("phone"))
+    });
     assert!(app.exists(role(Role::Button).name(ENTRY)));
     assert!(
         !app.exists(role(Role::Button).name("battery")),
@@ -325,6 +380,18 @@ fn a_plugin_pill_follows_its_daemon() {
             Heard::Popup(Part::Popup, false),
         ]
     );
+
+    eventually(&mut app, &tasks, "the call's island", shows("Tim Cook"));
+    app.click(role(Role::Button).name("live-1"));
+    eventually(&mut app, &tasks, "the call's panel", |app| {
+        app.exists(role(Role::Button).name("phone"))
+    });
+    app.click(role(Role::Button).name("phone"));
+    eventually(&mut app, &tasks, "the plugin hear the answer", |_| {
+        heard.lock().is_ok_and(|heard| {
+            heard.contains(&Heard::Live(call().key(), 3, UiEvent::Click(NodeId(0))))
+        })
+    });
 
     // The daemon goes before its reply is flushed, so the answer is a
     // disconnect as often as not.

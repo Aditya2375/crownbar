@@ -12,14 +12,17 @@
 mod chip;
 mod glass;
 mod ink;
+mod island;
 
 pub use chip::{ChipLook, Chips, HIGHLIGHT_DROP, boost_opacity};
 pub use glass::Glass;
 pub use ink::{Behind, Ink, Inks};
+pub use island::IslandLook;
 
 use std::ops::Range;
 
 use crownbar_integrations::live::wire::Accent;
+use crownbar_widgets::PanelMaterial;
 use crownconfig::ThemeOverrides;
 use crownui::{
     ext::{Brush, GradientStop},
@@ -148,6 +151,8 @@ pub struct Palette {
     pub knockouts: [Color; 2],
     /// Live activities' chips, in this mode.
     pub chips: Chips,
+    /// Live activities' islands, the same in both modes.
+    pub island: IslandLook,
     /// Third-level foreground — the trailing glyphs of a panel row.
     pub fg_dim: Color,
     /// What the popup panels are made of, and the theme their rows are drawn in.
@@ -186,6 +191,7 @@ impl Palette {
             inks,
             knockouts: [ThemeMode::Light, ThemeMode::Dark].map(opaque_body),
             chips: Chips::new(dark_mode),
+            island: IslandLook::new(theme),
             fg_dim: glass.ink_muted,
             glass,
             panel_theme: glass.rows_theme(theme),
@@ -210,6 +216,15 @@ pub enum PillState {
 }
 
 impl Palette {
+    /// The glass a panel of `material` is made of, and the theme its rows
+    /// are drawn in.
+    pub fn panel(&self, material: PanelMaterial) -> (Glass, Theme) {
+        match material {
+            PanelMaterial::Glass => (self.glass, self.panel_theme),
+            PanelMaterial::Island => (self.island.glass, self.island.theme),
+        }
+    }
+
     /// `accent` as a solid color.
     pub fn accent(&self, accent: Accent) -> Color {
         chip::hue(accent).unwrap_or(self.bar_fg)

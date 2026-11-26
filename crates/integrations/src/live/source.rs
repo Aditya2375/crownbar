@@ -16,6 +16,8 @@ pub enum Steer {
     Control(Arc<str>, Control),
     /// A seek to ∈ [0, 1] along the chip's progress.
     Seek(Arc<str>, f32),
+    /// An input on a node of a plugin's island, for the plugin to answer.
+    Event(Arc<str>, crownplugin_proto::UiEvent),
 }
 
 pub enum Signal<I> {

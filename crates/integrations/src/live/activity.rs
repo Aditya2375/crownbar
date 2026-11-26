@@ -6,7 +6,7 @@ use std::{
 
 pub use crate::live::wire::{Accent, Control, Glyph, Urgency};
 
-use crate::util::text::ellipsize;
+use crate::{live::island::Island, util::text::ellipsize};
 
 /// The most a chip says ahead of its caption.
 pub const HEADLINE_CHARS: usize = 28;
@@ -23,6 +23,8 @@ pub enum Origin {
     Screencast,
     Caffeine,
     Phone,
+    /// A plugin's, through crownplugind.
+    Plugin,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -135,6 +137,9 @@ pub struct Activity {
     pub action_labels: Vec<Arc<str>>,
     /// The progress ring can be dragged: a track's position.
     pub seekable: bool,
+    /// How the chip and its panel look. The board derives one for an
+    /// activity that brings none.
+    pub island: Option<Arc<Island>>,
 }
 
 impl Activity {
@@ -152,6 +157,7 @@ impl Activity {
             controls: Vec::new(),
             action_labels: Vec::new(),
             seekable: false,
+            island: None,
         }
     }
 
@@ -220,6 +226,11 @@ impl Activity {
                 .map_or(control.label(), |label| label),
             _ => control.label(),
         }
+    }
+
+    pub fn island(mut self, island: Island) -> Self {
+        self.island = Some(Arc::new(island));
+        self
     }
 
     pub fn seekable(mut self) -> Self {

@@ -4,6 +4,7 @@ pub mod epoch;
 pub mod fd;
 pub mod field;
 pub mod outputs;
+pub mod percent;
 pub mod proc;
 pub mod sysfs;
 pub mod text;

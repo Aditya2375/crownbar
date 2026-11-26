@@ -13,6 +13,7 @@ crownui.workspace = true
 # crownui views in the bar's own palette.
 crownplugin-proto.workspace = true
 crownplugin-render.workspace = true
+crownplugin-view.workspace = true
 
 kurbo = "0.13"
 log.workspace = true
@@ -27,8 +28,6 @@ anyhow.workspace = true
 # Headless design captures for the CrownOS-Design Figma file.
 capture = { path = "../../../crownui/capture" }
 chrono.workspace = true
-# Plugin trees for the captures, styled the way a plugin writes them.
-crownplugin-view = { path = "../../../crownos-plugins/view" }
 crownos-ipc.workspace = true
 crowntest.workspace = true
 # The offscreen renderer behind `cargo run --example render`.

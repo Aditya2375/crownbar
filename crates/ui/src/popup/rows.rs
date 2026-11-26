@@ -24,7 +24,7 @@ use kurbo::Rect;
 use crownplugin_proto::Part;
 
 use super::{dispatch, optical::Seat};
-use crate::{icons, remote, scene::Scene, state::Bar, util::theme::provide_derived_theme};
+use crate::{icons, island, remote, scene::Scene, state::Bar, util::theme::provide_derived_theme};
 use crownbar_widgets::{
     BatteryState, Icon, PopupAction, PopupSpec, Rune,
     popup::{Header, Item, Row, Tone},
@@ -78,7 +78,9 @@ pub fn height(spec: &PopupSpec) -> f32 {
 
 /// Whether some row's height is only known once it is laid out.
 pub fn sizes_itself(spec: &PopupSpec) -> bool {
-    spec.rows.iter().any(|row| matches!(row, Row::Remote(_)))
+    spec.rows
+        .iter()
+        .any(|row| matches!(row, Row::Remote(_) | Row::Island(_)))
 }
 
 fn row_height(row: &Row) -> f32 {
@@ -90,7 +92,7 @@ fn row_height(row: &Row) -> f32 {
         Row::Action { .. } => ACTION_HEIGHT,
         Row::Readout { .. } => 64.0,
         Row::Calendar(_) => 252.0,
-        Row::Remote(_) => 0.0,
+        Row::Remote(_) | Row::Island(_) => 0.0,
     }
 }
 
@@ -126,6 +128,8 @@ fn shape_key(index: usize, row: &Row) -> u64 {
             .hash(&mut hasher),
         // A plugin's tree is drawn once per revision; a new one is a new row.
         Row::Remote(surface) => surface.version(Part::Popup).hash(&mut hasher),
+        // An island is drawn once per version; a new one is a new row.
+        Row::Island(face) => face.version().0.hash(&mut hasher),
         Row::Slider { muted, .. } => muted.is_some().hash(&mut hasher),
         Row::Separator | Row::Readout { .. } | Row::Calendar(_) => {}
     }
@@ -175,6 +179,7 @@ pub fn view(cx: &mut Cx, bar: Bar, row: Signal<PanelRow>) -> AnyView {
         }
         Row::Item(item) => item_view(cx, bar, row, *item),
         Row::Remote(surface) => remote::panel(cx, bar, &surface),
+        Row::Island(face) => island::panel(bar, face),
     }
 }
 
@@ -540,7 +545,10 @@ mod tests {
     use super::*;
 
     fn spec(rows: Vec<Row>) -> PopupSpec {
-        PopupSpec { rows }
+        PopupSpec {
+            rows,
+            ..PopupSpec::default()
+        }
     }
 
     #[test]

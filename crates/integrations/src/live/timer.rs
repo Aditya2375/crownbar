@@ -9,7 +9,7 @@ use crownotify::proto::protocol;
 use crate::{
     live::{
         Accent, Activity, Caption, Control, Feed, Glyph, LiveSource, Origin, Progress, Signal,
-        Steer, TimerRequest, Urgency, activity::clock,
+        Steer, TimerRequest, Urgency, activity::clock, island,
     },
     util::deadline::sleep_until,
 };
@@ -52,6 +52,12 @@ impl Timer {
     }
 
     fn activity(&self, feed: &Feed<TimerRequest>) -> Activity {
+        let activity = self.facts(feed);
+        let island = island::countdown(&activity);
+        activity.island(island)
+    }
+
+    fn facts(&self, feed: &Feed<TimerRequest>) -> Activity {
         let base = Activity::new(feed.key(self.id.clone()), Glyph::Timer, self.title())
             .accent(Accent::Amber);
         match self.phase {
@@ -198,7 +204,7 @@ impl LiveSource for TimerSource {
                                 feed.retire(id);
                             }
                         }
-                        Some(Signal::Steer(Steer::Seek(..))) => {}
+                        Some(Signal::Steer(Steer::Seek(..) | Steer::Event(..))) => {}
                         None => return,
                     }
                 }

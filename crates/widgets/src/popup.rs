@@ -13,13 +13,24 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 
 use crownui::kit::CalendarDate;
 
-use crate::{Icon, Rune, Surface};
+use crate::{Icon, IslandFace, Rune, Surface};
 
 /// A whole panel: an anchored, rounded card of rows. Every panel is
 /// `crownbar_ui::popup::PANEL_WIDTH` wide, so only its rows vary.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PopupSpec {
     pub rows: Vec<Row>,
+    pub material: PanelMaterial,
+}
+
+/// What a panel is made of.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum PanelMaterial {
+    /// The bar's glass, light or dark with the desktop.
+    #[default]
+    Glass,
+    /// A live activity's black glass, the same in both modes.
+    Island,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -59,6 +70,8 @@ pub enum Row {
     /// A plugin's panel, drawn from the tree crownplugind sent. It sizes
     /// itself.
     Remote(Surface),
+    /// A live activity's expanded island. It sizes itself.
+    Island(IslandFace),
 }
 
 impl Row {

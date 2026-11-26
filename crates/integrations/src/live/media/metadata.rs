@@ -10,6 +10,8 @@ pub(super) struct TrackMetadata {
     pub(super) album: String,
     pub(super) length_us: Option<u64>,
     pub(super) track_id: Option<OwnedObjectPath>,
+    /// The cover art, when it is a local file.
+    pub(super) art: Option<String>,
 }
 
 impl TrackMetadata {
@@ -29,8 +31,15 @@ impl TrackMetadata {
                 .to_owned(),
             length_us: field("mpris:length").and_then(as_unsigned),
             track_id: field("mpris:trackid").and_then(as_object_path),
+            art: field("mpris:artUrl").and_then(as_str).and_then(local_file),
         }
     }
+}
+
+/// The path of a `file://` URI; `None` for any other kind of URL.
+fn local_file(url: &str) -> Option<String> {
+    url.strip_prefix("file://")
+        .map(crate::util::percent::decode)
 }
 
 fn unwrap_variant<'v>(value: &'v Value<'v>) -> &'v Value<'v> {

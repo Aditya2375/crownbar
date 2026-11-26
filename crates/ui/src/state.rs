@@ -6,7 +6,7 @@
 //! actually moved — so a snapshot that changes the Wi-Fi pill re-runs the
 //! Wi-Fi pill's bindings and nothing else.
 
-use std::{ops::Range, sync::Arc, time::Duration};
+use std::{collections::HashMap, ops::Range, sync::Arc, time::Duration};
 
 use crownbar_config::{BarConfig, BarPosition};
 use crownui::prelude::{Cx, Memo, Rect, Runtime, Signal, Size, Store};
@@ -15,8 +15,8 @@ use crate::{
     popup::motion::{Frame, PanelMotion},
     theme::Palette,
 };
-use crownbar_integrations::Services;
-use crownbar_widgets::{Arrangement, BarWidget, WidgetMask, WidgetRegistry, bit};
+use crownbar_integrations::{Services, live::ActivityKey};
+use crownbar_widgets::{Arrangement, BarWidget, PanelMaterial, WidgetMask, WidgetRegistry, bit};
 
 pub struct BarState {
     pub widgets: WidgetRegistry,
@@ -25,6 +25,15 @@ pub struct BarState {
     pub services: Arc<Services>,
     /// The name of the output this bar is on.
     pub output: Option<Arc<str>>,
+}
+
+/// Where each mounted pill is, so a panel can open out of it without a
+/// click: a live activity's alert.
+#[derive(Default)]
+pub struct Pills {
+    pub rects: HashMap<usize, Signal<Rect>>,
+    /// The newest alert each activity raised that the bar has answered.
+    pub alerts: HashMap<ActivityKey, u32>,
 }
 
 /// The popup panel's state, as signals the panel host binds to.
@@ -59,6 +68,8 @@ pub struct Popup {
     /// height so a panel can open without a resize.
     pub pointer_on_bar: Signal<bool>,
     pub motion: Store<PanelMotion>,
+    /// What the shown panel is made of.
+    pub material: Signal<PanelMaterial>,
 }
 
 /// Animation bookkeeping for the frame driver.
@@ -89,6 +100,10 @@ pub struct Bar {
     /// for the life of the layer surface: a move to the other edge builds a
     /// new one.
     pub position: BarPosition,
+    /// Milliseconds since the epoch, set once a second: what live
+    /// activities' clocks, rings and scrubbers read.
+    pub now: Signal<u64>,
+    pub pills: Store<Pills>,
 }
 
 impl Bar {
@@ -113,6 +128,7 @@ impl Bar {
             present: cx.signal(false),
             pointer_on_bar: cx.signal(false),
             motion: cx.store(PanelMotion::new()),
+            material: cx.signal(PanelMaterial::Glass),
         };
         Self {
             state: cx.store(state),
@@ -124,6 +140,8 @@ impl Bar {
             surface: cx.signal(Size::ZERO),
             config,
             position,
+            now: cx.signal(crownbar_integrations::live::now_millis()),
+            pills: cx.store(Pills::default()),
         }
     }
 

@@ -11,7 +11,9 @@ mod board;
 mod bridge;
 mod card;
 mod ingress;
+pub mod island;
 mod media;
+mod plugin;
 pub mod proto;
 mod source;
 mod stopwatch;
@@ -24,8 +26,12 @@ pub use activity::{
     Accent, Activity, ActivityKey, Caption, Control, Detail, Glyph, Origin, Progress, Urgency,
 };
 pub use board::{Board, MAX_CHIPS};
+pub use island::{Island, Presentation};
 pub use source::{BoardUpdate, Feed, LiveSource, Signal, Steer};
 pub use wire::{StopwatchRequest, TimerRequest};
+
+/// Milliseconds since the epoch on the clock every island counts by.
+pub use crate::util::epoch::now_millis;
 
 use tokio::sync::mpsc::{self, UnboundedReceiver};
 
@@ -39,6 +45,7 @@ use crate::{
         ingress::Ingress,
         source::Sources,
     },
+    plugins::{PluginsCommand, PluginsState},
     screencast::{ScreencastCommand, ScreencastState},
 };
 
@@ -48,6 +55,7 @@ pub struct Bridges {
     pub screencast: Tap<ScreencastState, ScreencastCommand>,
     pub caffeine: Tap<CaffeineState, CaffeineCommand>,
     pub crownlink: Tap<PhoneState, PhoneCommand>,
+    pub plugins: Tap<PluginsState, PluginsCommand>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -58,6 +66,10 @@ pub struct LiveState {
 impl LiveState {
     pub fn chip(&self, rank: usize) -> Option<&Arc<Activity>> {
         self.board.chips.get(rank)?.as_ref()
+    }
+
+    pub fn presentation(&self, rank: usize) -> Presentation {
+        self.board.presentation(rank)
     }
 }
 
@@ -75,6 +87,10 @@ impl LiveCommand {
 
     pub fn seek(key: &ActivityKey, fraction: f32) -> Self {
         Self::Steer(key.origin, Steer::Seek(key.id.clone(), fraction))
+    }
+
+    pub fn event(key: &ActivityKey, event: crownplugin_proto::UiEvent) -> Self {
+        Self::Steer(key.origin, Steer::Event(key.id.clone(), event))
     }
 }
 
@@ -101,6 +117,7 @@ pub async fn run(backend: Backend<LiveState, LiveCommand>, bridges: Bridges) {
     ));
     sources.spawn(Bridged::new(CaffeineBridge, bridges.caffeine));
     sources.spawn(Bridged::new(PhoneBridge::default(), bridges.crownlink));
+    sources.spawn(plugin::PluginSource::new(bridges.plugins));
     let routes = sources.into_routes();
     tokio::spawn(ingress::listen(ingress.clone()));
 
