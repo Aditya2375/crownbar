@@ -43,3 +43,4 @@ pub use bus::{Wake, Woken};
 pub use hub::{Services, Snapshots};
 pub use link::SettingsPane;
 pub use status::{Availability, ErrorKind, Failure, Interest};
+pub use util::proc;

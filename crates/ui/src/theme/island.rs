@@ -8,7 +8,8 @@ use crownui::{
     prelude::{Color, Shadow, Vector},
 };
 
-use super::{Glass, PillState, chip, rgb, with_alpha};
+use super::{Glass, PillState, Stops, chip, opaque, rgb, with_alpha};
+use crate::util::contrast::{relative_luminance, to_encoded, to_linear};
 
 const BLACK: Color = rgb(0x00_00_00);
 const WHITE: Color = rgb(0xFF_FF_FF);
@@ -20,6 +21,14 @@ const SHADOW_ALPHA: f32 = 0.30;
 const SHADOW_BLUR: f32 = 6.0;
 const SHADOW_DROP: f32 = 1.0;
 const RIM_ALPHA: f32 = 0.10;
+/// The most light an app-colored capsule gives back, so white ink on it keeps
+/// a contrast of 3.5 : 1 or more.
+const APP_FILL_MAX_LUMINANCE: f32 = 0.24;
+/// How far the bottom of an app-colored capsule goes toward black.
+const APP_FILL_SHADE: f32 = 0.22;
+/// How far an app-colored capsule goes toward white at rest, under the
+/// pointer, and while its panel is open.
+const APP_FILL_LIFTS: [f32; 3] = [0.0, 0.08, 0.14];
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct IslandLook {
@@ -61,8 +70,62 @@ impl IslandLook {
         }
     }
 
+    /// The ink of a tint on a capsule in its app's color.
+    pub const ON_APP_COLOR: Color = WHITE;
+
+    /// A capsule in an app's `color`: the color, toned down until white ink
+    /// reads on it, graded to a slightly darker shade at the bottom.
+    pub fn app_fill(color: Color, state: PillState) -> Stops {
+        let [rest, hovered, active] = APP_FILL_LIFTS;
+        let lift = match state {
+            PillState::Rest => rest,
+            PillState::Hovered => hovered,
+            PillState::Active => active,
+        };
+        let top = readable_under_white(color).lerp(WHITE, lift);
+        Stops {
+            start: top,
+            end: top.lerp(BLACK, APP_FILL_SHADE),
+        }
+    }
+
     /// The ink of an activity's tint over the island; white for none.
     pub fn tint(accent: Accent) -> Color {
         chip::hue(accent).unwrap_or(WHITE)
+    }
+}
+
+/// `color` with its light scaled down to [`APP_FILL_MAX_LUMINANCE`] when it
+/// gives back more, keeping its hue.
+fn readable_under_white(color: Color) -> Color {
+    let color = opaque(color);
+    let luminance = relative_luminance(color);
+    if luminance <= APP_FILL_MAX_LUMINANCE {
+        return color;
+    }
+    let scale = APP_FILL_MAX_LUMINANCE / luminance;
+    let dim = |channel: f32| to_encoded(to_linear(channel) * scale);
+    Color::new(dim(color.r), dim(color.g), dim(color.b), 1.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::util::contrast::contrast_ratio;
+
+    #[test]
+    fn white_ink_reads_on_every_app_color() {
+        for color in [rgb(0xFF_EB_3B), rgb(0x1D_B9_54), rgb(0xD9_77_57), WHITE] {
+            let fill = IslandLook::app_fill(color, PillState::Rest);
+            assert!(contrast_ratio(WHITE, fill.start) >= 3.5, "{color:?}");
+        }
+    }
+
+    #[test]
+    fn a_dark_app_color_is_kept_and_its_bottom_is_darker() {
+        let navy = rgb(0x1E_3A_8A);
+        let fill = IslandLook::app_fill(navy, PillState::Rest);
+        assert_eq!(fill.start.to_rgba8(), navy.to_rgba8());
+        assert!(relative_luminance(fill.end) < relative_luminance(fill.start));
     }
 }

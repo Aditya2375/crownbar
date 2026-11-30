@@ -1,4 +1,4 @@
-use std::{fs, io::ErrorKind, path::PathBuf};
+use std::{fs, io::ErrorKind, path::PathBuf, time::Duration};
 
 use anyhow::{Context, Result};
 use serde_json::{Map, Value, json};
@@ -25,18 +25,26 @@ pub enum Change {
     },
 }
 
-/// `{ event: [ { hooks: [ { type: command, command, ..extra } ] } ] }` for every
-/// event in `events`.
-pub fn groups(events: &[&str], command: &str, extra: &Value) -> Value {
-    let mut handler = json!({ "type": "command", "command": command });
-    if let (Some(handler), Some(extra)) = (handler.as_object_mut(), extra.as_object()) {
-        handler.extend(extra.clone());
-    }
-    let group = json!([{ "hooks": [handler] }]);
+/// How long an agent waits for the hook before a tool call. The hook holds
+/// the call while the user has taken over the agent, and a takeover can last
+/// for hours, so this is one day.
+pub const BEFORE_TOOL_TIMEOUT: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// `{ event: [ { hooks: [ { type: command, command, ..extra(event) } ] } ] }`
+/// for every event in `events`.
+pub fn groups(events: &[&str], command: &str, extra: impl Fn(&str) -> Value) -> Value {
     Value::Object(
         events
             .iter()
-            .map(|event| ((*event).to_owned(), group.clone()))
+            .map(|&event| {
+                let mut handler = json!({ "type": "command", "command": command });
+                if let (Some(handler), Value::Object(extra)) =
+                    (handler.as_object_mut(), extra(event))
+                {
+                    handler.extend(extra);
+                }
+                (event.to_owned(), json!([{ "hooks": [handler] }]))
+            })
             .collect(),
     )
 }
@@ -156,7 +164,7 @@ mod tests {
         let ours = groups(
             &["Stop", "SessionStart"],
             &command("/bin/crownbar", "codex"),
-            &json!({}),
+            |_| json!({}),
         );
         merge(&mut file, &ours);
         merge(&mut file, &ours);

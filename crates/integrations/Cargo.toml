@@ -23,6 +23,7 @@ crownplugin-proto.workspace = true
 crownplugin-view.workspace = true
 # The workspace-mode and brightness protocols, generated from CrownOS's own XML.
 crownos-protocols.workspace = true
+crownos-computer-use-protocol.workspace = true
 suja-proto.workspace = true
 # The night light is two keys of display.ron, which the compositor follows.
 crownos-config.workspace = true
@@ -36,6 +37,7 @@ tokio.workspace = true
 thiserror = "2.0"
 
 battery = "0.7.8"
+freedesktop-icons = "0.4"
 zbus = { version = "5", default-features = false, features = ["tokio"] }
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 # Brightness and workspace mode belong to outputs, not to a surface, so each

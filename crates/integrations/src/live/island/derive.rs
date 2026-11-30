@@ -1,6 +1,6 @@
-//! The island of an activity that brings none: its glyph as the logo, its
-//! headline and running caption on the chip, and its title, details and
-//! controls on the panel.
+//! The island of an activity that brings none: its app's icon or its glyph
+//! as the logo, its headline and running caption on the chip, and its title,
+//! details and controls on the panel.
 
 use crownplugin_proto::{Node, island::Region, island::TextRole};
 use crownplugin_view::{Align, Style, Tone};
@@ -11,7 +11,7 @@ use crate::live::Activity;
 pub fn derive(activity: &Activity) -> Island {
     let mut island = Island::new(activity);
     let regions = &mut island.regions;
-    let mark = || parts::mark(activity.glyph, Tone::Accent);
+    let mark = || parts::logo(activity, activity.glyph);
     let ring = || {
         activity
             .progress

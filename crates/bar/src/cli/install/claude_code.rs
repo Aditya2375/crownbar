@@ -4,16 +4,17 @@ use serde_json::json;
 
 use crate::cli::install::{
     Change, Integration,
-    hooks::{command, groups},
+    hooks::{BEFORE_TOOL_TIMEOUT, command, groups},
 };
 
 /// Claude Code loads a plugin it finds here on the next session, with no
 /// marketplace in between.
 const PLUGIN_DIR: &str = ".claude/skills/crownbar-live";
+const BEFORE_TOOL: &str = "PreToolUse";
 const EVENTS: [&str; 10] = [
     "SessionStart",
     "UserPromptSubmit",
-    "PreToolUse",
+    BEFORE_TOOL,
     "PostToolUse",
     "PostToolUseFailure",
     "Notification",
@@ -46,8 +47,13 @@ impl Integration for ClaudeCode {
             "description": "Shows what Claude Code is doing as a live chip on the CrownOS bar.",
         });
         // Asynchronous, so a bar that is down or slow never holds up a turn.
+        // Only the hook before a tool call is waited for, because it holds
+        // the call while the user has taken over the agent.
         let hooks = json!({
-            "hooks": groups(&EVENTS, &command(exe, "claude-code"), &json!({ "async": true })),
+            "hooks": groups(&EVENTS, &command(exe, "claude-code"), |event| match event {
+                BEFORE_TOOL => json!({ "timeout": BEFORE_TOOL_TIMEOUT.as_secs() }),
+                _ => json!({ "async": true }),
+            }),
         });
         vec![
             Change::Write {

@@ -4,14 +4,15 @@ use serde_json::json;
 
 use crate::cli::install::{
     Change, Integration,
-    hooks::{command, groups},
+    hooks::{BEFORE_TOOL_TIMEOUT, command, groups},
 };
 
 const HOOKS_FILE: &str = ".codex/hooks.json";
+const BEFORE_TOOL: &str = "PreToolUse";
 const EVENTS: [&str; 8] = [
     "SessionStart",
     "UserPromptSubmit",
-    "PreToolUse",
+    BEFORE_TOOL,
     "PostToolUse",
     "PermissionRequest",
     "PreCompact",
@@ -34,11 +35,10 @@ impl Integration for Codex {
     fn changes(&self, home: &Path, exe: &str) -> Vec<Change> {
         vec![Change::MergeHooks {
             path: home.join(HOOKS_FILE),
-            hooks: groups(
-                &EVENTS,
-                &command(exe, "codex"),
-                &json!({ "timeout": TIMEOUT_SECS }),
-            ),
+            hooks: groups(&EVENTS, &command(exe, "codex"), |event| match event {
+                BEFORE_TOOL => json!({ "timeout": BEFORE_TOOL_TIMEOUT.as_secs() }),
+                _ => json!({ "timeout": TIMEOUT_SECS }),
+            }),
         }]
     }
 

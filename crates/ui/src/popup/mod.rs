@@ -18,7 +18,7 @@ use crownbar_config::BarPosition;
 use crownui::prelude::{Cx, LayerExtent, Runtime, Size};
 use kurbo::{Rect, Vec2};
 
-use crate::{frames::animate, state::Bar};
+use crate::{frames::animate, icons::ICON_BOX, state::Bar, theme::PILL_PAD_X};
 use crownbar_widgets::{AfterAction, PopupAction, bit};
 use motion::{Opening, PanelMotion};
 
@@ -28,6 +28,10 @@ pub const PANEL_WIDTH: f32 = 340.0;
 pub const PANEL_RADIUS: f32 = rows::ROW_INSET + rows::ITEM_HEIGHT / 2.0;
 /// Smallest distance the panel keeps from the screen's left/right edges.
 const SCREEN_MARGIN: f64 = 8.0;
+/// Every panel comes out of and goes back into a shape this wide: a pill with
+/// only a glyph, such as the Wi-Fi pill. A pill with a long label does not
+/// make its panel open differently.
+const SOURCE_WIDTH: f64 = (ICON_BOX + 2.0 * PILL_PAD_X) as f64;
 
 /// Open `idx`'s panel out of its `pill`, in surface px, or put it away if it
 /// is the one already up.
@@ -45,6 +49,7 @@ pub fn toggle(cx: &mut Cx, bar: Bar, idx: usize, pill: Rect) {
 
 fn open(cx: &mut Cx, bar: Bar, idx: usize, pill: Rect) {
     let anchor_x = pill.center().x as f32;
+    let pill = source_shape(pill);
     let popup = bar.popup;
     let previous = popup.owner.with_untracked(cx, |owner| *owner);
     if let Some(previous) = previous {
@@ -305,6 +310,13 @@ pub fn step(cx: &mut Cx, bar: Bar, dt: f32) -> bool {
     moving || polling
 }
 
+/// The shape [`SOURCE_WIDTH`] wide, centred on `pill`, that the panel grows
+/// out of.
+fn source_shape(pill: Rect) -> Rect {
+    let x0 = pill.center().x - SOURCE_WIDTH / 2.0;
+    Rect::new(x0, pill.y0, x0 + SOURCE_WIDTH, pill.y1)
+}
+
 /// Where the panel wants to be: centred on its pill with its top edge at
 /// `top`, then kept on screen. What the shape springs toward rather than where
 /// it is drawn.
@@ -329,6 +341,12 @@ mod tests {
             target_bounds(1000.0, 40.0, 200.0, 2560.0),
             Rect::new(830.0, 40.0, 1170.0, 240.0)
         );
+    }
+
+    #[test]
+    fn every_panel_grows_out_of_a_shape_as_wide_as_the_wifi_pill() {
+        let clock = Rect::new(900.0, 4.0, 1100.0, 36.0);
+        assert_eq!(source_shape(clock), Rect::new(979.0, 4.0, 1021.0, 36.0));
     }
 
     #[test]

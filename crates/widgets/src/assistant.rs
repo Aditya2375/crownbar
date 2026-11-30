@@ -19,6 +19,8 @@ pub struct AssistantWidget {
     phase: f32,
     level: f32,
     targets: Vec<Option<AssistantCommand>>,
+    /// The snapshot the open panel was built from.
+    panel_source: Option<Arc<AssistantSnapshot>>,
 }
 
 impl AssistantWidget {
@@ -28,6 +30,7 @@ impl AssistantWidget {
             phase: 0.0,
             level: 0.0,
             targets: Vec::new(),
+            panel_source: None,
         }
     }
 
@@ -113,7 +116,7 @@ impl BarWidget for AssistantWidget {
     }
 
     fn popup(&mut self, _services: &Services) -> Option<PopupSpec> {
-        let snapshot = &self.snapshot;
+        let snapshot = Arc::clone(&self.snapshot);
         let mut panel = PanelBuilder::new();
         panel.row(Header::new("Suja").row());
         panel.row(Row::Readout {
@@ -155,7 +158,14 @@ impl BarWidget for AssistantWidget {
         }
         let (spec, targets) = panel.finish();
         self.targets = targets;
+        self.panel_source = Some(snapshot);
         Some(spec)
+    }
+
+    fn panel_stale(&self) -> bool {
+        self.panel_source
+            .as_ref()
+            .is_none_or(|shown| !shown.same_panel_as(&self.snapshot))
     }
 
     fn on_popup(&mut self, action: PopupAction, services: &Services) -> AfterAction {
@@ -170,8 +180,52 @@ impl BarWidget for AssistantWidget {
             None => AfterAction::Stay,
         }
     }
+}
 
-    fn popup_poll(&mut self, _slow: bool) -> bool {
-        true
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn showing(snapshot: AssistantSnapshot) -> AssistantWidget {
+        let snapshot = Arc::new(snapshot);
+        AssistantWidget {
+            panel_source: Some(Arc::clone(&snapshot)),
+            snapshot,
+            ..AssistantWidget::new()
+        }
+    }
+
+    fn listening() -> AssistantSnapshot {
+        AssistantSnapshot {
+            connected: true,
+            state: AssistantState::Listening,
+            heard: "what time".to_owned(),
+            ..AssistantSnapshot::default()
+        }
+    }
+
+    #[test]
+    fn a_new_microphone_level_does_not_rebuild_the_panel() {
+        let mut widget = showing(listening());
+        widget.snapshot = Arc::new(AssistantSnapshot {
+            level: 0.4,
+            ..listening()
+        });
+        assert!(!widget.panel_stale());
+    }
+
+    #[test]
+    fn new_words_rebuild_the_panel() {
+        let mut widget = showing(listening());
+        widget.snapshot = Arc::new(AssistantSnapshot {
+            heard: "what time is it".to_owned(),
+            ..listening()
+        });
+        assert!(widget.panel_stale());
+    }
+
+    #[test]
+    fn a_panel_never_built_is_stale() {
+        assert!(AssistantWidget::new().panel_stale());
     }
 }

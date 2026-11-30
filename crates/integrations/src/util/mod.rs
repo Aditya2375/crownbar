@@ -1,3 +1,4 @@
+pub mod app_icon;
 pub mod cmd;
 pub mod deadline;
 pub mod epoch;

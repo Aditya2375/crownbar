@@ -23,6 +23,16 @@ pub fn mark(glyph: Glyph, tone: Tone) -> Node {
     })
 }
 
+/// What an activity's island leads with: its app's icon, or else `glyph`.
+pub fn logo(activity: &Activity, glyph: Glyph) -> Node {
+    match activity.app.icon.as_deref() {
+        Some(icon) => Node::Island(IslandNode::Artwork {
+            src: icon.to_owned(),
+        }),
+        None => mark(glyph, Tone::Accent),
+    }
+}
+
 pub fn text(text: impl Into<String>, style: Vec<Style>) -> Node {
     Node::Text {
         style,

@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::live::wire::Accent;
+use crate::live::wire::{Accent, Glyph};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "cli", derive(clap::ValueEnum))]
@@ -19,6 +19,23 @@ impl AgentTool {
             Self::Codex => "Codex",
             Self::Gemini => "Gemini",
             Self::OpenCode => "opencode",
+        }
+    }
+
+    /// The mark the tool's activity leads with: its own logo where the bar
+    /// has one.
+    pub const fn glyph(self) -> Glyph {
+        match self {
+            Self::ClaudeCode => Glyph::Claude,
+            Self::Codex | Self::Gemini | Self::OpenCode => Glyph::Sparkles,
+        }
+    }
+
+    /// The tool's own color as `0xRRGGBB`, where the bar knows one.
+    pub const fn brand_color(self) -> Option<u32> {
+        match self {
+            Self::ClaudeCode => Some(0xD9_77_57),
+            Self::Codex | Self::Gemini | Self::OpenCode => None,
         }
     }
 
@@ -46,12 +63,26 @@ pub struct AgentReport {
 pub enum AgentEvent {
     Opened,
     Prompted,
-    Tool { verb: ToolVerb, subject: String },
+    Tool {
+        verb: ToolVerb,
+        subject: String,
+        /// What the agent says the call is for, such as a command's
+        /// description. The chip shows it in place of the verb and subject.
+        #[serde(default)]
+        summary: Option<String>,
+    },
     ToolDone,
-    Waiting { reason: String },
+    Waiting {
+        reason: String,
+    },
     Compacting,
+    /// The user took over the agent's workspace, and the hook holds the
+    /// agent's next tool call until the user resumes or stops it.
+    Paused,
     Finished,
-    Failed { reason: String },
+    Failed {
+        reason: String,
+    },
     Closed,
 }
 
@@ -95,7 +126,7 @@ impl ToolVerb {
             Self::Search => "Searching",
             Self::Fetch => "Browsing",
             Self::Delegate => "Delegating",
-            Self::Other => "Working",
+            Self::Other => "Using",
         }
     }
 }

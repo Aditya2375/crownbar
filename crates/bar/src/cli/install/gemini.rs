@@ -4,21 +4,23 @@ use serde_json::json;
 
 use crate::cli::install::{
     Change, Integration,
-    hooks::{command, groups},
+    hooks::{BEFORE_TOOL_TIMEOUT, command, groups},
 };
 
 const SETTINGS_FILE: &str = ".gemini/settings.json";
+const BEFORE_TOOL: &str = "BeforeTool";
 const EVENTS: [&str; 8] = [
     "SessionStart",
     "BeforeAgent",
-    "BeforeTool",
+    BEFORE_TOOL,
     "AfterTool",
     "Notification",
     "PreCompress",
     "AfterAgent",
     "SessionEnd",
 ];
-/// Gemini waits for its hooks, so this is how long a turn can be held up.
+/// Gemini waits for its hooks, so this is how long a turn can be held up by
+/// a bar that is down or slow.
 const TIMEOUT_MS: u32 = 2000;
 
 pub struct Gemini;
@@ -35,11 +37,13 @@ impl Integration for Gemini {
     fn changes(&self, home: &Path, exe: &str) -> Vec<Change> {
         vec![Change::MergeHooks {
             path: home.join(SETTINGS_FILE),
-            hooks: groups(
-                &EVENTS,
-                &command(exe, "gemini"),
-                &json!({ "name": "crownbar-live", "timeout": TIMEOUT_MS }),
-            ),
+            hooks: groups(&EVENTS, &command(exe, "gemini"), |event| {
+                let timeout = match event {
+                    BEFORE_TOOL => u64::try_from(BEFORE_TOOL_TIMEOUT.as_millis()).unwrap_or(u64::MAX),
+                    _ => u64::from(TIMEOUT_MS),
+                };
+                json!({ "name": "crownbar-live", "timeout": timeout })
+            }),
         }]
     }
 

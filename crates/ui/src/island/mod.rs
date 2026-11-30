@@ -6,8 +6,9 @@
 //! built it.
 
 pub mod alert;
+pub mod app_color;
 mod host;
-mod images;
+pub mod images;
 mod marks;
 
 use std::sync::Arc;

@@ -28,6 +28,7 @@ crownplugin-proto = { git = "https://github.com/crown-os/crownos-plugins" }
 crownplugin-render = { git = "https://github.com/crown-os/crownos-plugins" }
 crownplugin-view = { git = "https://github.com/crown-os/crownos-plugins" }
 crownos-protocols = { git = "https://github.com/crown-os/crownos-protocols", features = ["client"] }
+crownos-computer-use-protocol = { git = "https://github.com/crown-os/crownos-computer-use" }
 # Switch to git = "https://github.com/crown-os/suja" once the repository is published.
 suja-proto = { path = "../suja/crates/suja-proto" }
 
@@ -66,6 +67,9 @@ crownos-ipc = { path = "../crownos-ipc" }
 
 [patch."https://github.com/crown-os/crownotify"]
 crownotify = { path = "../crownotify" }
+
+[patch."https://github.com/crown-os/crownos-computer-use"]
+crownos-computer-use-protocol = { path = "../crownos-computer-use/crates/protocol" }
 
 [patch."https://github.com/crown-os/crownlink-linux"]
 crownlink-linux = { path = "../crownlink-linux" }

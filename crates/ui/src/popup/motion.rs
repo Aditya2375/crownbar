@@ -76,6 +76,9 @@ const ROWS_FADE: (f64, f64) = (0.72, 0.96);
 const GLASS_FADE: (f64, f64) = (0.8, 1.0);
 /// Below this the panel is gone: nothing drawn, no input region, no material.
 const HIDDEN: f32 = 0.001;
+/// The resting shape's edges are in px: closer than this to their target is
+/// no visible change.
+const EDGE_TOLERANCE: f32 = 0.05;
 
 /// Which way a panel opens out of the bar: down from a bar along the top of
 /// the screen, up from one along the bottom.
@@ -180,12 +183,6 @@ impl PanelMotion {
         [&mut self.lead, &mut self.length, &mut self.breadth].into_iter()
     }
 
-    fn springs(&mut self) -> impl Iterator<Item = &mut Spring> {
-        [&mut self.lead, &mut self.length, &mut self.breadth]
-            .into_iter()
-            .chain(&mut self.edges)
-    }
-
     /// Aim the resting shape at `bounds`.
     pub fn reshape(&mut self, bounds: Rect) {
         let target = [bounds.x0, bounds.y0, bounds.x1, bounds.y1];
@@ -207,16 +204,13 @@ impl PanelMotion {
                 self.breadth.set_target(1.0);
             }
         }
-        self.springs().fold(growing, |busy, spring| {
-            let moving = !spring.at_rest();
-            if moving {
-                spring.step(dt);
-                if spring.at_rest() {
-                    spring.snap_to_target();
-                }
-            }
-            busy | moving
-        })
+        let progressing = self.progress().fold(false, |busy, spring| {
+            busy | advance(spring, dt, |spring| spring.at_rest())
+        });
+        let reshaping = self.edges.iter_mut().fold(false, |busy, edge| {
+            busy | advance(edge, dt, |edge| edge.at_rest_within(EDGE_TOLERANCE))
+        });
+        growing | progressing | reshaping
     }
 
     /// Nothing on screen and nothing on its way there.
@@ -279,6 +273,19 @@ impl PanelMotion {
             glass: fade(length, GLASS_FADE),
         }
     }
+}
+
+/// Steps `spring` unless it is at rest, and lands it once it is. Returns
+/// whether it moved.
+fn advance(spring: &mut Spring, dt: f32, at_rest: impl Fn(&Spring) -> bool) -> bool {
+    if at_rest(spring) {
+        return false;
+    }
+    spring.step(dt);
+    if at_rest(spring) {
+        spring.snap_to_target();
+    }
+    true
 }
 
 fn lerp(from: f64, to: f64, progress: f64) -> f64 {
@@ -499,6 +506,16 @@ mod tests {
         assert!(midway.pitch.abs() < 0.1);
         settle(&mut motion);
         assert!((motion.frame(PILL, Opening::Down).bounds.height() - SECOND.height()).abs() < 1.0);
+    }
+
+    #[test]
+    fn switching_panels_stops_once_the_edges_are_in_place() {
+        let mut motion = shown();
+        motion.open(true);
+        motion.reshape(SECOND);
+        let frames = (0..2000).take_while(|_| motion.step(FRAME)).count();
+        assert!(frames < 100, "still moving after {frames} frames");
+        assert_eq!(motion.frame(PILL, Opening::Down).resting, SECOND);
     }
 
     #[test]

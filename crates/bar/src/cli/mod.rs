@@ -61,7 +61,7 @@ impl Cli {
             return Ok(ExitCode::SUCCESS);
         };
         match verb {
-            Verb::Hook { tool, payload } => hook::run(tool, payload.as_deref()),
+            Verb::Hook { tool, payload } => return Ok(hook::run(tool, payload.as_deref())),
             Verb::Run(args) => return run::run(args),
             Verb::Push(args) => push::push(args),
             Verb::End(args) => push::end(args),

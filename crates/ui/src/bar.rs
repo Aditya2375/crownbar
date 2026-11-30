@@ -105,6 +105,7 @@ fn slot_row(bar: Bar, slot: WidgetSlot, widgets: Vec<(usize, String)>) -> impl V
                 nothing,
             )
             .h_full()
+            .justify_center()
             .shrink(0.0)
             .boxed()
         })

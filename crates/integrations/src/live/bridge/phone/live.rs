@@ -5,7 +5,7 @@ use std::{convert::Infallible, sync::Arc};
 
 use crate::{
     crownlink::{PhoneActivity, PhoneDevice},
-    live::{Accent, Activity, Caption, Feed, Glyph, Progress, Urgency},
+    live::{Accent, Activity, App, Caption, Feed, Glyph, Progress, Urgency},
 };
 
 use super::on_device;
@@ -36,6 +36,10 @@ pub(super) fn activity(
         .headline(headline)
         .caption(caption)
         .accent(accent)
+        .app(App {
+            icon: None,
+            color: ongoing.color,
+        })
         .urgency(urgency)
         .progress(ongoing.fraction().map(Progress::Fixed));
     let activity = match ongoing.text.is_empty() {

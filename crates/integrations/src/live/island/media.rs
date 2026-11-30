@@ -28,7 +28,7 @@ pub fn media(activity: &Activity, track: &NowPlaying<'_>) -> Island {
         Some(src) => Node::Island(IslandNode::Artwork {
             src: src.to_owned(),
         }),
-        None => parts::mark(Glyph::Music, Tone::Accent),
+        None => parts::logo(activity, Glyph::Music),
     };
     let bars = || {
         track

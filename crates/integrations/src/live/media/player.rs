@@ -10,7 +10,7 @@ use zbus::{
 };
 
 use crate::live::{
-    Control,
+    App, Control,
     media::{
         MPRIS_PREFIX,
         metadata::TrackMetadata,
@@ -44,12 +44,16 @@ trait Player {
 trait Application {
     #[zbus(property)]
     fn identity(&self) -> zbus::Result<String>;
+    #[zbus(property)]
+    fn desktop_entry(&self) -> zbus::Result<String>;
 }
 
 /// What one player is playing, as of `read_at`.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Track {
     pub(super) app: String,
+    /// The player's icon and color.
+    pub(super) look: App,
     pub(super) title: String,
     pub(super) artist: String,
     pub(super) album: String,
@@ -65,6 +69,7 @@ pub(super) struct MprisPlayer {
     pub(super) name: OwnedBusName,
     player: PlayerProxy<'static>,
     identity: String,
+    look: App,
 }
 
 impl MprisPlayer {
@@ -86,10 +91,15 @@ impl MprisPlayer {
             Ok(identity) => identity,
             Err(_) => fallback_identity(name.as_str()).to_owned(),
         };
+        let desktop_entry = match application.desktop_entry().await {
+            Ok(entry) if !entry.is_empty() => entry,
+            _ => fallback_identity(name.as_str()).to_owned(),
+        };
         Ok(Self {
             name,
             player,
             identity,
+            look: App::from_desktop_entry(&desktop_entry),
         })
     }
 
@@ -107,6 +117,7 @@ impl MprisPlayer {
         let position_us = self.player.position().await.unwrap_or_default();
         Ok(Track {
             app: self.identity.clone(),
+            look: self.look.clone(),
             title: track.title,
             artist: track.artist,
             album: track.album,

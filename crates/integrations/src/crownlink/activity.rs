@@ -27,6 +27,8 @@ pub struct PhoneActivity {
     pub clock: Option<LiveClock>,
     /// The phone ranks it above its other activities.
     pub promoted: bool,
+    /// The color the app gave it, as `0xRRGGBB`.
+    pub color: Option<u32>,
     /// Its buttons, without the ones that take typed text.
     pub actions: Vec<LiveButton>,
 }
@@ -84,6 +86,7 @@ impl PhoneActivity {
             progress: live.progress,
             clock,
             promoted: live.promoted,
+            color: live.color_argb.and_then(opaque_rgb),
             actions: live
                 .actions
                 .into_iter()
@@ -94,6 +97,15 @@ impl PhoneActivity {
                 })
                 .collect(),
         }
+    }
+}
+
+/// The color of an Android `ARGB` color, or `None` for the platform's
+/// "no color", which has no alpha.
+const fn opaque_rgb(argb: u32) -> Option<u32> {
+    match argb >> 24 {
+        0 => None,
+        _ => Some(argb & 0x00FF_FFFF),
     }
 }
 
@@ -192,5 +204,11 @@ mod tests {
             follow(&mut held, vec![live.clone()]);
             assert_eq!(held[0].fraction(), None);
         }
+    }
+
+    #[test]
+    fn an_app_color_drops_its_alpha_and_no_color_is_none() {
+        assert_eq!(opaque_rgb(0xFF1D_B954), Some(0x1D_B954));
+        assert_eq!(opaque_rgb(0), None);
     }
 }

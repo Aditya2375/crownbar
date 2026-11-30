@@ -17,6 +17,7 @@ mod ethernet;
 mod glyph;
 mod layout;
 mod live;
+mod logos;
 mod notifications;
 mod numerals;
 mod orb;

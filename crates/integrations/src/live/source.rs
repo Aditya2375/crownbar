@@ -6,7 +6,7 @@ use crate::live::activity::{Activity, ActivityKey, Control, Origin};
 
 /// What the board hears from a source.
 pub enum BoardUpdate {
-    Show(Activity),
+    Show(Box<Activity>),
     Retire(ActivityKey),
 }
 
@@ -54,7 +54,7 @@ impl<I> Feed<I> {
     }
 
     pub fn show(&self, activity: Activity) {
-        let _ = self.board.send(BoardUpdate::Show(activity));
+        let _ = self.board.send(BoardUpdate::Show(Box::new(activity)));
     }
 
     pub fn retire(&self, id: impl Into<Arc<str>>) {

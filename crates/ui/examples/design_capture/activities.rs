@@ -7,8 +7,8 @@ use std::{
 };
 
 use crownbar_integrations::live::{
-    Accent, Activity, ActivityKey, Board, Caption, Control, Glyph, LiveState, Origin, Progress,
-    Urgency,
+    Accent, Activity, ActivityKey, App, Board, Caption, Control, Glyph, LiveState, Origin,
+    Progress, Urgency,
     island::{self, NowPlaying},
 };
 
@@ -38,6 +38,10 @@ fn track(now: Instant) -> Activity {
     Activity::new(key(Origin::Media, "media"), Glyph::Music, "Spotify")
         .headline("Midnight City · M83")
         .accent(Accent::Green)
+        .app(App {
+            icon: None,
+            color: Some(0x1D_B9_54),
+        })
         .progress(Some(Progress::Filling {
             zero: now - Duration::from_secs(84),
             span: Duration::from_secs(243),
@@ -68,13 +72,18 @@ fn tea(now: Instant) -> Activity {
 }
 
 fn agent(now: Instant) -> Activity {
-    Activity::new(key(Origin::Agent, "claude"), Glyph::Sparkles, "Claude Code")
+    Activity::new(key(Origin::Agent, "claude"), Glyph::Claude, "Claude Code")
         .accent(Accent::Coral)
+        .app(App {
+            icon: None,
+            color: Some(0xD9_77_57),
+        })
         .caption(Caption::Since(now - Duration::from_secs(84)))
         .detail("Agent", "Claude Code")
         .detail("Project", "crownbar")
         .controls([Control::Dismiss])
-        .headline("Editing bar.rs")
+        .actions([Arc::from("Open agent")])
+        .headline("Adding app icons")
 }
 
 fn waiting_agent(now: Instant) -> Activity {

@@ -22,7 +22,19 @@ pub struct AssistantSnapshot {
     pub last_first_audio_ms: Option<u32>,
 }
 
-#[derive(Clone, Debug)]
+impl AssistantSnapshot {
+    /// Whether the panel built from `self` also shows `other`. The microphone
+    /// level changes many times a second, but only the orb shows it.
+    pub fn same_panel_as(&self, other: &Self) -> bool {
+        self.state == other.state
+            && self.heard == other.heard
+            && self.reply == other.reply
+            && self.tool == other.tool
+            && self.last_first_audio_ms == other.last_first_audio_ms
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub struct ToolActivity {
     pub name: String,
     pub outcome: Option<(bool, String)>,
@@ -144,7 +156,10 @@ fn apply(snapshot: &mut AssistantSnapshot, event: Event) -> bool {
             snapshot.level = 0.0;
         }
         Event::Failure(e) => snapshot.reply = e.message,
-        Event::HotkeyTapped(_) => return false,
+        Event::HotkeyTapped(_)
+        | Event::Suggestions(_)
+        | Event::OverlayShow(_)
+        | Event::OverlayHide(_) => return false,
     }
     true
 }

@@ -110,7 +110,14 @@ impl Spring {
     }
 
     pub fn at_rest(&self) -> bool {
-        (self.position - self.target).abs() < EPSILON_POS && self.velocity.abs() < EPSILON_VEL
+        self.at_rest_within(EPSILON_POS)
+    }
+
+    /// At rest for a value whose smallest visible change is `tolerance`, such
+    /// as a fraction of a pixel for a value measured in pixels.
+    pub fn at_rest_within(&self, tolerance: f32) -> bool {
+        (self.position - self.target).abs() < tolerance
+            && self.velocity.abs() < tolerance * (EPSILON_VEL / EPSILON_POS)
     }
 
     pub fn snap_to_target(&mut self) {

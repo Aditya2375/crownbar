@@ -10,6 +10,7 @@ crownbar-ui.workspace = true
 crownconfig.workspace = true
 crownos-config.workspace = true
 crownos-ipc.workspace = true
+crownos-computer-use-protocol.workspace = true
 crownui.workspace = true
 
 anyhow.workspace = true

@@ -1,10 +1,10 @@
 //! Untitled UI's drawing rules, which every glyph in the set follows: authored
-//! in a 20 × 20 box, stroked (never filled) at 2 on the 24 grid it is scaled
-//! down from, with round caps and joins.
+//! in a 20 × 20 box, stroked at 2 on the 24 grid it is scaled down from, with
+//! round caps and joins. A brand logo in the same box is filled instead.
 
 use std::sync::OnceLock;
 
-use crate::scene::Scene;
+use crate::scene::{Fill, Scene};
 use crownui::prelude::Color;
 use kurbo::{Affine, Cap, Join, Rect, Stroke};
 
@@ -35,11 +35,20 @@ pub(super) fn place(b: Rect) -> Affine {
     glyph::fit(VIEW_BOX, b, BAR_FRAME / f64::from(ICON_BOX)).0
 }
 
-/// One static glyph: its subpaths, the weight they are stroked at, and their
-/// geometry, parsed on first use and kept for the life of the process.
+/// How a glyph puts down its ink.
+#[derive(Clone, Copy)]
+enum Ink {
+    /// Stroked at this width, in view-box units.
+    Stroked(f64),
+    /// Filled, as a logo is.
+    Filled,
+}
+
+/// One static glyph: its subpaths, how they are inked, and their geometry,
+/// parsed on first use and kept for the life of the process.
 pub(super) struct Art {
     paths: &'static [&'static str],
-    stroke: f64,
+    ink: Ink,
     glyph: OnceLock<Glyph>,
 }
 
@@ -49,10 +58,26 @@ impl Art {
     }
 
     pub(super) const fn weighted(paths: &'static [&'static str], stroke: f64) -> Self {
+        Self::inked(paths, Ink::Stroked(stroke))
+    }
+
+    pub(super) const fn filled(paths: &'static [&'static str]) -> Self {
+        Self::inked(paths, Ink::Filled)
+    }
+
+    const fn inked(paths: &'static [&'static str], ink: Ink) -> Self {
         Self {
             paths,
-            stroke,
+            ink,
             glyph: OnceLock::new(),
+        }
+    }
+
+    /// How far the ink reaches out past the path, in view-box units.
+    fn stroke_width(&self) -> f64 {
+        match self.ink {
+            Ink::Stroked(width) => width,
+            Ink::Filled => 0.0,
         }
     }
 
@@ -62,7 +87,7 @@ impl Art {
     }
 
     pub(super) fn pen(&self) -> Stroke {
-        pen(self.stroke)
+        pen(self.stroke_width())
     }
 
     /// The whole glyph, its view box covering `fill` of `b`.
@@ -72,7 +97,10 @@ impl Art {
             return;
         }
         let (transform, _) = glyph::fit(VIEW_BOX, b, fill);
-        scene.stroke(&self.pen(), transform, fg, None, glyph.path());
+        match self.ink {
+            Ink::Stroked(_) => scene.stroke(&self.pen(), transform, fg, None, glyph.path()),
+            Ink::Filled => scene.fill(Fill::NonZero, transform, fg, None, glyph.path()),
+        }
     }
 }
 
@@ -90,7 +118,8 @@ pub(super) mod tests {
         }
         assert!(!art.glyph().is_empty(), "{name} has no ink");
         let ink = art.glyph().path().bounding_box();
-        let room = VIEW_BOX.inflate(art.stroke / 2.0, art.stroke / 2.0);
+        let reach = art.stroke_width() / 2.0;
+        let room = VIEW_BOX.inflate(reach, reach);
         assert!(
             room.contains(ink.origin()) && room.contains(Point::new(ink.x1, ink.y1)),
             "{name} spills out of the view box: {ink:?}"

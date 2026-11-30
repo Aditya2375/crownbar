@@ -12,6 +12,7 @@ use crownbar_config::{BarConfig, BarPosition};
 use crownui::prelude::{Cx, Memo, Rect, Runtime, Signal, Size, Store};
 
 use crate::{
+    island::images::KeptImages,
     popup::motion::{Frame, PanelMotion},
     theme::Palette,
 };
@@ -104,6 +105,8 @@ pub struct Bar {
     /// activities' clocks, rings and scrubbers read.
     pub now: Signal<u64>,
     pub pills: Store<Pills>,
+    /// The island images this window has registered.
+    pub images: Store<KeptImages>,
 }
 
 impl Bar {
@@ -142,6 +145,7 @@ impl Bar {
             position,
             now: cx.signal(crownbar_integrations::live::now_millis()),
             pills: cx.store(Pills::default()),
+            images: cx.store(KeptImages::default()),
         }
     }
 

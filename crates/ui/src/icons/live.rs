@@ -9,7 +9,7 @@ use kurbo::{Arc, Cap, Circle, Rect, Stroke, Vec2};
 
 use crownbar_integrations::live::Glyph;
 
-use super::{art::Art, fade, lerp, untitled::*};
+use super::{art::Art, fade, lerp, logos::CLAUDE, untitled::*};
 
 const RING_STROKE: f64 = 1.5;
 const RING_TRACK_ALPHA: f32 = 0.28;
@@ -24,6 +24,7 @@ const GLYPH_FILL: f64 = 1.0;
 fn art(glyph: Glyph) -> &'static Art {
     match glyph {
         Glyph::Sparkles => &MAGIC_WAND_02,
+        Glyph::Claude => &CLAUDE,
         Glyph::Stopwatch => &CLOCK_STOPWATCH,
         Glyph::Timer => &HOURGLASS_01,
         Glyph::Music => &MUSIC_NOTE_01,
@@ -110,8 +111,9 @@ mod tests {
     use super::*;
     use crate::icons::tests::{BOX, INK, commands_drawn};
 
-    const ALL: [Glyph; 19] = [
+    const ALL: [Glyph; 20] = [
         Glyph::Sparkles,
+        Glyph::Claude,
         Glyph::Stopwatch,
         Glyph::Timer,
         Glyph::Music,

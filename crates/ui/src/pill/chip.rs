@@ -2,6 +2,9 @@
 //! boost that strengthens it under the pointer and while its panel is open,
 //! and the highlight over both. The boost is a layer whose opacity the render
 //! thread fades, so the chip brightens as smoothly as a plain pill's fill.
+//!
+//! An island whose app has a color is a capsule in that color instead of
+//! black: [`app_wash`].
 
 use crownbar_integrations::live::wire::Accent;
 use crownui::{
@@ -17,7 +20,7 @@ use super::nothing;
 use crate::{
     scene::{Fill, Scene},
     state::Bar,
-    theme::{ChipLook, HIGHLIGHT_DROP, PillState, Stops, boost_opacity},
+    theme::{ChipLook, HIGHLIGHT_DROP, IslandLook, PillState, Stops, boost_opacity},
     util::capsule::capsule_crescent,
 };
 
@@ -49,6 +52,26 @@ pub fn wash(bar: Bar, accent: Memo<Option<Accent>>, state: Memo<PillState>) -> i
                     }
                 }),
             ))
+            .w_full()
+            .h_full()
+        },
+        nothing,
+    )
+    .absolute()
+    .inset(0.0)
+    .pointer_events_none()
+}
+
+/// An island's capsule in its app's color, darker toward the bottom.
+pub fn app_wash(color: Memo<Option<Color>>, state: Memo<PillState>) -> impl View {
+    show(
+        bind(move |runtime| color.get(runtime).is_some()),
+        move || {
+            canvas(move |runtime, size, list| {
+                if let Some(color) = color.get(runtime) {
+                    fill(list, size, IslandLook::app_fill(color, state.get(runtime)));
+                }
+            })
             .w_full()
             .h_full()
         },

@@ -6,7 +6,10 @@ use std::{
 
 pub use crate::live::wire::{Accent, Control, Glyph, Urgency};
 
-use crate::{live::island::Island, util::text::ellipsize};
+use crate::{
+    live::{App, island::Island},
+    util::text::ellipsize,
+};
 
 /// The most a chip says ahead of its caption.
 pub const HEADLINE_CHARS: usize = 28;
@@ -129,6 +132,8 @@ pub struct Activity {
     pub caption: Caption,
     pub glyph: Glyph,
     pub accent: Accent,
+    /// The app the activity belongs to, whose icon and color its chip shows.
+    pub app: App,
     pub urgency: Urgency,
     pub progress: Option<Progress>,
     pub details: Vec<Detail>,
@@ -151,6 +156,7 @@ impl Activity {
             caption: Caption::None,
             glyph,
             accent: Accent::Neutral,
+            app: App::default(),
             urgency: Urgency::Active,
             progress: None,
             details: Vec::new(),
@@ -179,6 +185,11 @@ impl Activity {
 
     pub fn accent(mut self, accent: Accent) -> Self {
         self.accent = accent;
+        self
+    }
+
+    pub fn app(mut self, app: App) -> Self {
+        self.app = app;
         self
     }
 

@@ -9,7 +9,7 @@ use crownplugin_view::Tone;
 use crownui::prelude::{AnyView, Color, Cx, Signal};
 use tokio::sync::mpsc::UnboundedSender;
 
-use super::{images, marks};
+use super::{app_color, images, marks};
 use crate::{state::Bar, theme::IslandLook};
 use crownbar_integrations::live::{Activity, Glyph, LiveCommand, Origin};
 
@@ -21,7 +21,12 @@ pub struct IslandHost {
 }
 
 impl IslandHost {
+    /// The activity's tint, or white on a chip painted in its app's color,
+    /// where the tint would not read.
     fn tint(&self) -> Color {
+        if self.compact && app_color::of(&self.activity).is_some() {
+            return IslandLook::ON_APP_COLOR;
+        }
         let accent = self
             .activity
             .island
@@ -83,7 +88,7 @@ impl Resolver for IslandHost {
     }
 
     fn image(&self, src: &str, cx: &mut Cx) -> Option<ImageHandle> {
-        images::load(cx, src)
+        images::load(cx, self.bar.images, src)
     }
 }
 

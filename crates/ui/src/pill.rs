@@ -4,7 +4,7 @@
 //! widget's panel is up; the label shifts under the pointer alone. A tinted
 //! pill is a chip with a wash of its own, strengthened the same way, and a
 //! live activity's capsule is its island: black, the same over any
-//! wallpaper, deepened the same way. All of it is transitions the render
+//! wallpaper, or its app's color when it has one, deepened the same way. All of it is transitions the render
 //! thread runs, so hovering costs the UI thread one signal write.
 
 mod chip;
@@ -14,8 +14,8 @@ use crownui::{
     ext::{Kind, Listener, NodeId, StyleProp},
     kit::INTER_FAMILY,
     prelude::{
-        AnyView, Cx, Element, Memo, Rect, Role, Semantic, Signal, Styled, View, bind, canvas,
-        keyed, show, text, vstack,
+        AnyView, Cx, Element, Memo, Rect, Role, Runtime, Semantic, Signal, Styled, View, bind,
+        canvas, keyed, show, text, vstack,
     },
 };
 use kurbo::{Affine, Point};
@@ -32,6 +32,11 @@ use crownbar_widgets::{Icon, animation::SpringProfile, bit};
 
 const ICON_LABEL_GAP: f32 = 6.0;
 const LABEL_LINE_HEIGHT: f32 = 1.2;
+/// A live activity's island keeps this much of the bar clear above and below
+/// it, so it reads as a chip on the bar rather than a cut in it.
+const ISLAND_INSET: f32 = 4.0;
+/// An island is never shorter than this, so its marks still fit in it.
+const ISLAND_MIN_HEIGHT: f32 = 24.0;
 
 pub struct PillKind {
     bar: Bar,
@@ -45,14 +50,24 @@ pub fn pill(bar: Bar, index: usize, id: String) -> Element<PillKind> {
         .label(id)
         .flex_row()
         .items_center()
-        .h_full()
+        .h(bind(move |runtime| height(runtime, bar, index)))
         .shrink(0.0)
         .px(PILL_PAD_X)
-        .rounded(bind(move |runtime| {
-            bar.config.get(runtime).bar_height as f32 / 2.0
-        }))
+        .rounded(bind(move |runtime| height(runtime, bar, index) / 2.0))
         .pointer_events_auto()
         .transition(SpringProfile::SNAPPY.curve())
+}
+
+/// The bar's full height, or less for a live activity's island.
+fn height(runtime: &mut Runtime, bar: Bar, index: usize) -> f32 {
+    let bar_height = bar.config.get(runtime).bar_height as f32;
+    if bar.read(runtime, index, |widget| widget.island().is_some()) {
+        (bar_height - 2.0 * ISLAND_INSET)
+            .max(ISLAND_MIN_HEIGHT)
+            .min(bar_height)
+    } else {
+        bar_height
+    }
 }
 
 /// What a glyph needs drawn: nothing, an ordinary glyph, or the battery,
@@ -80,6 +95,13 @@ impl Kind for PillKind {
         let accent = cx.memo(move |runtime| bar.read(runtime, index, |widget| widget.accent()));
         let is_island =
             cx.memo(move |runtime| bar.read(runtime, index, |widget| widget.island().is_some()));
+        let app_color = cx.memo(move |runtime| {
+            bar.read(runtime, index, |widget| {
+                widget
+                    .island()
+                    .and_then(|face| island::app_color::of(&face.activity))
+            })
+        });
         let ink = cx.memo(move |runtime| {
             let rect = rect.get(runtime);
             let span = bar.span_of(runtime, rect);
@@ -107,11 +129,12 @@ impl Kind for PillKind {
         }
         cx.bind_style(node, move |runtime| {
             let palette = bar.palette.get(runtime);
-            let fill = match is_island.get(runtime) {
-                true => palette.island.fill(state.get(runtime)),
-                false => palette.pill_fill(state.get(runtime), accent.get(runtime)),
+            let fill = match (is_island.get(runtime), app_color.get(runtime)) {
+                (true, Some(_)) => None,
+                (true, None) => Some(palette.island.fill(state.get(runtime))),
+                (false, _) => Some(palette.pill_fill(state.get(runtime), accent.get(runtime))),
             };
-            StyleProp::Background(Some(fill))
+            StyleProp::Background(fill)
         });
         cx.bind_style(node, move |runtime| {
             let palette = bar.palette.get(runtime);
@@ -130,6 +153,7 @@ impl Kind for PillKind {
             node,
             (
                 chip::wash(bar, accent, state),
+                chip::app_wash(app_color, state),
                 rim(bar, is_island),
                 glyph(bar, icon, ink, rect),
                 label_view(icon, label, lit, ink),

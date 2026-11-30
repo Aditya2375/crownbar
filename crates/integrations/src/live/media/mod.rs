@@ -117,6 +117,7 @@ fn activity(feed: &Feed<Infallible>, track: &Track) -> Activity {
         false => Progress::Fixed(track.position.as_secs_f32() / span.as_secs_f32().max(1.0)),
     });
     let mut activity = Activity::new(feed.key(ID), Glyph::Music, track.app.as_str())
+        .app(track.look.clone())
         .headline(headline)
         .accent(Accent::Green)
         .urgency(match track.playing {

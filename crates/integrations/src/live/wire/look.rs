@@ -25,10 +25,12 @@ pub enum Glyph {
     ExternalDisplay,
     /// Something ongoing on a linked phone.
     Phone,
+    /// Claude's own logo, for Claude Code at work.
+    Claude,
 }
 
 impl Glyph {
-    const ALL: [Self; 19] = [
+    const ALL: [Self; 20] = [
         Self::Sparkles,
         Self::Stopwatch,
         Self::Timer,
@@ -48,6 +50,7 @@ impl Glyph {
         Self::Mirror,
         Self::ExternalDisplay,
         Self::Phone,
+        Self::Claude,
     ];
 
     /// The name an island's mark calls this glyph by: one of
@@ -73,6 +76,7 @@ impl Glyph {
             Self::Mirror => "mirror",
             Self::ExternalDisplay => "external-display",
             Self::Phone => "phone",
+            Self::Claude => "claude",
         }
     }
 

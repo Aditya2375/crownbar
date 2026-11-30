@@ -7,6 +7,7 @@
 
 mod activity;
 mod agent;
+mod app;
 mod board;
 mod bridge;
 mod card;
@@ -25,6 +26,7 @@ use std::sync::Arc;
 pub use activity::{
     Accent, Activity, ActivityKey, Caption, Control, Detail, Glyph, Origin, Progress, Urgency,
 };
+pub use app::App;
 pub use board::{Board, MAX_CHIPS};
 pub use island::{Island, Presentation};
 pub use source::{BoardUpdate, Feed, LiveSource, Signal, Steer};
@@ -150,7 +152,7 @@ fn apply(
         let mut next = Some(first);
         while let Some(update) = next {
             changed |= match update {
-                BoardUpdate::Show(activity) => state.board.show(activity),
+                BoardUpdate::Show(activity) => state.board.show(*activity),
                 BoardUpdate::Retire(key) => state.board.retire(&key),
             };
             next = queued.try_recv().ok();

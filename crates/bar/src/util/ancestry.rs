@@ -1,4 +1,6 @@
-use std::{fs, os::unix::process::parent_id};
+use std::os::unix::process::parent_id;
+
+use crownbar_integrations::proc::stat;
 
 /// Programs an agent wraps a hook in, which die with the hook rather than
 /// with the agent.
@@ -15,26 +17,4 @@ pub fn agent_pid() -> u32 {
         }
     }
     pid
-}
-
-/// `comm` and parent pid, from `/proc/<pid>/stat`. The name is the text
-/// between the first `(` and the last `)`, since it may hold either.
-fn stat(pid: u32) -> Option<(String, u32)> {
-    let stat = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
-    let open = stat.find('(')?;
-    let close = stat.rfind(')')?;
-    let comm = stat.get(open + 1..close)?.to_owned();
-    let parent = stat.get(close + 2..)?.split(' ').nth(1)?.parse().ok()?;
-    Some((comm, parent))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn this_process_reads_its_own_parent() {
-        let (_, parent) = stat(std::process::id()).expect("own stat is readable");
-        assert_eq!(parent, parent_id());
-    }
 }
