@@ -579,7 +579,10 @@ mod tests {
         let mut source = AgentSource::default();
         source.hear(report(AgentEvent::Opened), now);
         source.list(
-            vec![listed(std::process::id(), workspace::WorkspaceState::Working)],
+            vec![listed(
+                std::process::id(),
+                workspace::WorkspaceState::Working,
+            )],
             &feed,
         );
         source.publish(&feed, now);

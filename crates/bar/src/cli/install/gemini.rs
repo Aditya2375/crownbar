@@ -39,7 +39,9 @@ impl Integration for Gemini {
             path: home.join(SETTINGS_FILE),
             hooks: groups(&EVENTS, &command(exe, "gemini"), |event| {
                 let timeout = match event {
-                    BEFORE_TOOL => u64::try_from(BEFORE_TOOL_TIMEOUT.as_millis()).unwrap_or(u64::MAX),
+                    BEFORE_TOOL => {
+                        u64::try_from(BEFORE_TOOL_TIMEOUT.as_millis()).unwrap_or(u64::MAX)
+                    }
                     _ => u64::from(TIMEOUT_MS),
                 };
                 json!({ "name": "crownbar-live", "timeout": timeout })
