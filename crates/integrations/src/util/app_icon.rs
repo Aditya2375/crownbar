@@ -50,6 +50,7 @@ fn desktop_entry(desktop_id: &str) -> Option<String> {
 /// specification gives.
 fn data_dirs() -> Vec<PathBuf> {
     let home = std::env::var_os("XDG_DATA_HOME")
+        .filter(|dir| !dir.is_empty())
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|home| Path::new(&home).join(".local/share")));
     let system = std::env::var("XDG_DATA_DIRS")
@@ -61,7 +62,8 @@ fn data_dirs() -> Vec<PathBuf> {
         .collect()
 }
 
-/// The `Icon=` value of an entry's `[Desktop Entry]` group.
+/// The `Icon` value of an entry's `[Desktop Entry]` group. Space around `=`
+/// does not count.
 fn icon_key(entry: &str) -> Option<String> {
     entry
         .lines()
@@ -69,7 +71,8 @@ fn icon_key(entry: &str) -> Option<String> {
         .skip_while(|line| *line != "[Desktop Entry]")
         .skip(1)
         .take_while(|line| !line.starts_with('['))
-        .find_map(|line| line.strip_prefix("Icon="))
+        .filter_map(|line| line.split_once('='))
+        .find_map(|(key, value)| (key.trim() == "Icon").then_some(value))
         .map(|icon| icon.trim().to_owned())
         .filter(|icon| !icon.is_empty())
 }
@@ -100,6 +103,10 @@ mod tests {
         assert_eq!(icon_key(entry).as_deref(), Some("spotify-client"));
         let action_only = "[Desktop Action new]\nIcon=other\n[Desktop Entry]\nName=App\n";
         assert_eq!(icon_key(action_only), None);
+        let spaced = "[Desktop Entry]\nName=App\nIcon = /opt/example/logo.svg\n";
+        assert_eq!(icon_key(spaced).as_deref(), Some("/opt/example/logo.svg"));
+        let other_key = "[Desktop Entry]\nIconTheme=other\n";
+        assert_eq!(icon_key(other_key), None);
     }
 
     #[test]
