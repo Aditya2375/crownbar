@@ -1,7 +1,7 @@
 //! The color of an activity's app: the one the app gave, or else the hue
 //! most of its icon is drawn in.
 
-use std::{cell::RefCell, collections::HashMap, path::Path, sync::Arc};
+use std::{cell::RefCell, collections::HashMap, path::Path, sync::Arc, time::SystemTime};
 
 use crownui::prelude::Color;
 use image::RgbaImage;
@@ -20,8 +20,15 @@ const MIN_CHROMA: f32 = 0.15;
 /// and gives no color.
 const MIN_HUE_SHARE: f32 = 0.04;
 
+/// An icon's color, with the change time of the file it was found in.
+#[derive(Clone, Copy)]
+struct KnownColor {
+    modified: Option<SystemTime>,
+    color: Option<Color>,
+}
+
 thread_local! {
-    static ICON_COLORS: RefCell<HashMap<Arc<str>, Option<Color>>> = RefCell::default();
+    static ICON_COLORS: RefCell<HashMap<Arc<str>, KnownColor>> = RefCell::default();
 }
 
 /// The color `activity`'s capsule is painted in, if its app has one.
@@ -38,13 +45,18 @@ fn from_rgb(rgb: u32) -> Color {
     Color::from_rgba8(red, green, blue, u8::MAX)
 }
 
+/// The color of the icon at `path`, found again when the file changes or
+/// appears.
 fn icon_color(path: &Arc<str>) -> Option<Color> {
-    if let Some(known) = ICON_COLORS.with_borrow(|colors| colors.get(path).copied()) {
-        return known;
+    let modified = images::modified(path);
+    let known = ICON_COLORS.with_borrow(|colors| colors.get(path).copied());
+    if let Some(known) = known.filter(|known| known.modified == modified) {
+        return known.color;
     }
     let color =
         images::decode(Path::new(path.as_ref()), SAMPLE_SIDE).and_then(|icon| main_hue(&icon));
-    ICON_COLORS.with_borrow_mut(|colors| colors.insert(path.clone(), color));
+    ICON_COLORS
+        .with_borrow_mut(|colors| colors.insert(path.clone(), KnownColor { modified, color }));
     color
 }
 
@@ -123,6 +135,30 @@ mod tests {
     fn a_grey_icon_gives_no_color() {
         let grey = [0x80, 0x80, 0x80, 0xFF];
         assert_eq!(main_hue(&icon(&[(grey, 100)])), None);
+    }
+
+    #[test]
+    fn a_changed_icon_gives_its_new_color() -> Result<(), Box<dyn std::error::Error>> {
+        let directory = std::env::temp_dir().join(format!("crownbar-icon-{}", std::process::id()));
+        std::fs::create_dir_all(&directory)?;
+        let file = directory.join("app.png");
+        let path: Arc<str> = Arc::from(file.to_str().ok_or("not UTF-8")?);
+        assert_eq!(icon_color(&path), None);
+
+        let green = [0x1D, 0xB9, 0x54, 0xFF];
+        icon(&[(green, 100)]).save(&file)?;
+        assert_eq!(icon_color(&path).map(Color::to_rgba8), Some(green));
+
+        let red = [0xE0, 0x20, 0x20, 0xFF];
+        icon(&[(red, 100)]).save(&file)?;
+        let later = SystemTime::now() + std::time::Duration::from_secs(5);
+        std::fs::File::options()
+            .write(true)
+            .open(&file)?
+            .set_modified(later)?;
+        assert_eq!(icon_color(&path).map(Color::to_rgba8), Some(red));
+        std::fs::remove_dir_all(&directory)?;
+        Ok(())
     }
 
     #[test]

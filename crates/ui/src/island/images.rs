@@ -26,7 +26,7 @@ struct Kept {
 #[derive(Default)]
 pub struct KeptImages(VecDeque<Kept>);
 
-fn modified(path: &str) -> Option<SystemTime> {
+pub(super) fn modified(path: &str) -> Option<SystemTime> {
     std::fs::metadata(path)
         .and_then(|meta| meta.modified())
         .ok()
