@@ -29,7 +29,7 @@ pub use activity::{
 pub use app::App;
 pub use board::{Board, MAX_CHIPS};
 pub use island::{Island, Presentation};
-pub use source::{BoardUpdate, Feed, LiveSource, Signal, Steer};
+pub use source::{ActionPress, BoardUpdate, Feed, LiveSource, Signal, Steer};
 pub use wire::{StopwatchRequest, TimerRequest};
 
 /// Milliseconds since the epoch on the clock every island counts by.
@@ -83,16 +83,34 @@ pub enum LiveCommand {
 }
 
 impl LiveCommand {
-    pub fn control(key: &ActivityKey, control: Control) -> Self {
-        Self::Steer(key.origin, Steer::Control(key.id.clone(), control))
+    /// A press of `control` on `activity`. A press of one of its own buttons
+    /// carries the activity's revision.
+    pub fn control(activity: &Activity, control: Control) -> Self {
+        let key = &activity.key;
+        let steer = match control {
+            Control::Action(index) => Steer::Action(
+                key.id.clone(),
+                ActionPress {
+                    index,
+                    revision: activity.revision,
+                },
+            ),
+            control => Steer::Control(key.id.clone(), control),
+        };
+        Self::Steer(key.origin, steer)
     }
 
     pub fn seek(key: &ActivityKey, fraction: f32) -> Self {
         Self::Steer(key.origin, Steer::Seek(key.id.clone(), fraction))
     }
 
-    pub fn event(key: &ActivityKey, event: crownplugin_proto::UiEvent) -> Self {
-        Self::Steer(key.origin, Steer::Event(key.id.clone(), event))
+    /// An input on `activity`'s island, with the revision it was made on.
+    pub fn event(activity: &Activity, event: crownplugin_proto::UiEvent) -> Self {
+        let key = &activity.key;
+        Self::Steer(
+            key.origin,
+            Steer::Event(key.id.clone(), activity.revision, event),
+        )
     }
 }
 

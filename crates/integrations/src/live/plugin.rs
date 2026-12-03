@@ -34,7 +34,8 @@ fn activity(feed: &Feed<Infallible>, remote: &RemoteActivity) -> Activity {
         remote.title.as_str(),
     )
     .accent(remote.tint.into())
-    .urgency(remote.urgency.into());
+    .urgency(remote.urgency.into())
+    .revision(remote.rev);
     let island = Island {
         tint: base.accent,
         regions: remote.regions.clone(),
@@ -67,8 +68,8 @@ impl LiveSource for PluginSource {
                     return;
                 },
                 signal = feed.next() => match signal {
-                    Some(Signal::Steer(Steer::Event(id, event))) => {
-                        if let Some(command) = event_for(&shown, &id, event) {
+                    Some(Signal::Steer(Steer::Event(id, revision, event))) => {
+                        if let Some(command) = event_for(&shown, &id, revision, event) {
                             let _ = tap.commands.send(command);
                         }
                     }
@@ -81,12 +82,19 @@ impl LiveSource for PluginSource {
     }
 }
 
-/// What the plugin behind board id `id` hears of `event`.
-fn event_for(shown: &[Arc<RemoteActivity>], id: &str, event: UiEvent) -> Option<PluginsCommand> {
+/// What the plugin behind board id `id` hears of `event`, which the user
+/// made on the island of `revision`. The plugin, not the bar, decides what an
+/// event on an older island means.
+fn event_for(
+    shown: &[Arc<RemoteActivity>],
+    id: &str,
+    revision: u32,
+    event: UiEvent,
+) -> Option<PluginsCommand> {
     let remote = shown.iter().find(|remote| *board_id(remote) == *id)?;
     Some(PluginsCommand::LiveEvent {
         key: remote.key(),
-        rev: remote.rev,
+        rev: revision,
         event,
     })
 }
@@ -123,14 +131,28 @@ mod tests {
 
     #[test]
     fn an_event_goes_back_with_the_revision_it_was_made_on() {
-        let shown = [remote("call", 7)];
+        let feed = Feed::detached(Origin::Plugin);
+        let rendered = activity(&feed, &remote("call", 7));
+        assert_eq!(rendered.revision, 7);
+        let shown_now = [remote("call", 8)];
         let click = UiEvent::Click(NodeId(1));
-        let Some(PluginsCommand::LiveEvent { key, rev, event }) =
-            event_for(&shown, "dev.test.call/call", click.clone())
-        else {
+        let Some(PluginsCommand::LiveEvent { key, rev, event }) = event_for(
+            &shown_now,
+            "dev.test.call/call",
+            rendered.revision,
+            click.clone(),
+        ) else {
             panic!("expected a live event");
         };
         assert_eq!((key.id.as_str(), rev, event), ("call", 7, click));
-        assert!(event_for(&shown, "dev.test.call/gone", UiEvent::Click(NodeId(0))).is_none());
+        assert!(
+            event_for(
+                &shown_now,
+                "dev.test.call/gone",
+                7,
+                UiEvent::Click(NodeId(0))
+            )
+            .is_none()
+        );
     }
 }

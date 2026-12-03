@@ -81,6 +81,11 @@ impl<B: Bridge> LiveSource for Bridged<B> {
                             let _ = tap.commands.send(command);
                         }
                     }
+                    Some(Signal::Steer(Steer::Action(id, press))) => {
+                        if let Some(command) = bridge.command(&id, Control::Action(press.index)) {
+                            let _ = tap.commands.send(command);
+                        }
+                    }
                     Some(Signal::Steer(Steer::Seek(..) | Steer::Event(..))) => {}
                     Some(Signal::Input(never)) => match never {},
                     None => return,

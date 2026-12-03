@@ -85,8 +85,12 @@ impl Shown {
 
 pub struct Workspace {
     pub listed: Listed,
-    /// The user took over, and the agent's hook has not reported since.
+    /// The user took over, and the agent's hook has not reported the pause
+    /// since.
     awaiting_hook: bool,
+    /// The hook reported the pause of the current takeover. A listing that
+    /// says Paused after the report does not make the chip wait again.
+    hook_held: bool,
     pub dismissed: bool,
 }
 
@@ -94,27 +98,39 @@ impl Workspace {
     pub fn new(listed: Listed, has_hooks: bool) -> Self {
         Self {
             awaiting_hook: listed.state == WorkspaceState::Paused && has_hooks,
+            hook_held: false,
             listed,
             dismissed: false,
         }
     }
 
     /// Takes the compositor's new listing. An agent with hooks that was
-    /// just paused shows "Pausing…" until its hook reports.
-    pub fn update(&mut self, listed: Listed, has_hooks: bool) {
-        if listed.state != self.listed.state {
+    /// just paused shows "Pausing…" until its hook reports, also when the
+    /// listing comes first. Returns whether the state changed.
+    pub fn update(&mut self, listed: Listed, has_hooks: bool) -> bool {
+        let changed_state = listed.state != self.listed.state;
+        if changed_state {
             self.dismissed = false;
-            self.awaiting_hook = listed.state == WorkspaceState::Paused && has_hooks;
+            if listed.state == WorkspaceState::Paused {
+                self.awaiting_hook = has_hooks && !self.hook_held;
+            } else {
+                self.awaiting_hook = false;
+                self.hook_held = false;
+            }
         }
         self.listed = listed;
+        changed_state
     }
 
     pub fn taken_over(&mut self) {
         self.awaiting_hook = true;
+        self.hook_held = false;
     }
 
+    /// The agent's hook reported that it holds the agent.
     pub fn hook_reported(&mut self) {
         self.awaiting_hook = false;
+        self.hook_held = true;
     }
 
     pub fn shown(&self, has_hooks: bool) -> Shown {
@@ -159,13 +175,21 @@ pub fn dress(base: Activity, workspace: &Workspace, shown: Shown) -> Activity {
     }
 }
 
-/// Takes the compositor's listing into `workspaces`. Returns the identifiers
-/// of the workspaces that are gone.
+/// What a listing changed.
+#[derive(Debug, Default)]
+pub struct Reconciled {
+    /// The identifiers of the workspaces that are gone.
+    pub gone: Vec<Arc<str>>,
+    /// The workspaces whose state changed, as listed now.
+    pub changed_state: Vec<Listed>,
+}
+
+/// Takes the compositor's listing into `workspaces`.
 pub fn reconcile(
     workspaces: &mut Vec<Workspace>,
     listing: Vec<Listed>,
     has_hooks: impl Fn(&Listed) -> bool,
-) -> Vec<Arc<str>> {
+) -> Reconciled {
     let gone = workspaces
         .iter()
         .filter(|workspace| {
@@ -176,17 +200,25 @@ pub fn reconcile(
         .map(|workspace| workspace.listed.identifier.clone())
         .collect::<Vec<_>>();
     workspaces.retain(|workspace| !gone.contains(&workspace.listed.identifier));
+    let mut changed_state = Vec::new();
     for listed in listing {
         let hooks = has_hooks(&listed);
         match workspaces
             .iter_mut()
             .find(|workspace| workspace.listed.identifier == listed.identifier)
         {
-            Some(workspace) => workspace.update(listed, hooks),
+            Some(workspace) => {
+                if workspace.update(listed.clone(), hooks) {
+                    changed_state.push(listed);
+                }
+            }
             None => workspaces.push(Workspace::new(listed, hooks)),
         }
     }
-    gone
+    Reconciled {
+        gone,
+        changed_state,
+    }
 }
 
 #[cfg(test)]
@@ -210,6 +242,20 @@ mod tests {
         assert!(workspace.serves(4242));
         assert!(!workspace.serves(4243));
         assert!(!listed("agent-2", WorkspaceState::Working, 0).serves(0));
+    }
+
+    #[test]
+    fn a_hook_that_reports_before_the_listing_keeps_the_agent_paused() {
+        let mut workspace = Workspace::new(listed("agent-1", WorkspaceState::Working, 7), true);
+        workspace.taken_over();
+        workspace.hook_reported();
+        assert!(workspace.update(listed("agent-1", WorkspaceState::Paused, 7), true));
+        assert_eq!(workspace.shown(true), Shown::Paused);
+
+        assert!(workspace.update(listed("agent-1", WorkspaceState::Working, 7), true));
+        workspace.taken_over();
+        workspace.update(listed("agent-1", WorkspaceState::Paused, 7), true);
+        assert_eq!(workspace.shown(true), Shown::Pausing);
     }
 
     #[test]
@@ -256,7 +302,7 @@ mod tests {
             Workspace::new(listed("agent-2", WorkspaceState::Working, 8), true),
         ];
         workspaces[0].taken_over();
-        let gone = reconcile(
+        let reconciled = reconcile(
             &mut workspaces,
             vec![
                 listed("agent-1", WorkspaceState::Working, 7),
@@ -264,7 +310,8 @@ mod tests {
             ],
             |listed| listed.serves(7),
         );
-        assert_eq!(gone, [Arc::<str>::from("agent-2")]);
+        assert_eq!(reconciled.gone, [Arc::<str>::from("agent-2")]);
+        assert!(reconciled.changed_state.is_empty());
         assert_eq!(workspaces.len(), 2);
         assert_eq!(workspaces[0].shown(true), Shown::Pausing);
         assert_eq!(&*workspaces[1].listed.identifier, "agent-3");

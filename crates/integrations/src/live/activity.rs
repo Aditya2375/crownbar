@@ -145,6 +145,10 @@ pub struct Activity {
     /// How the chip and its panel look. The board derives one for an
     /// activity that brings none.
     pub island: Option<Arc<Island>>,
+    /// Which version of the activity's own buttons and island this is. A
+    /// press of an action and a plugin event carry it, so the source can
+    /// tell what the user acted on.
+    pub revision: u32,
 }
 
 impl Activity {
@@ -164,7 +168,13 @@ impl Activity {
             action_labels: Vec::new(),
             seekable: false,
             island: None,
+            revision: 0,
         }
+    }
+
+    pub const fn revision(mut self, revision: u32) -> Self {
+        self.revision = revision;
+        self
     }
 
     /// Cut to [`HEADLINE_CHARS`], so no chip crowds the bar.

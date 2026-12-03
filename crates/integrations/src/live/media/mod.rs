@@ -91,7 +91,7 @@ async fn follow(feed: &mut Feed<Infallible>) -> zbus::Result<()> {
             signal = feed.next() => match signal {
                 Some(Signal::Steer(Steer::Control(_, control))) => players.control(control).await,
                 Some(Signal::Steer(Steer::Seek(_, fraction))) => players.seek(fraction).await,
-                Some(Signal::Steer(Steer::Event(..))) => {}
+                Some(Signal::Steer(Steer::Action(..) | Steer::Event(..))) => {}
                 Some(Signal::Input(never)) => match never {},
                 None => return Ok(()),
             },

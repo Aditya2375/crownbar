@@ -21,7 +21,7 @@ use crate::{pill::nothing, probe::size_probe, state::Bar, util::theme::provide_d
 use crownbar_integrations::live::{Activity, Presentation};
 use crownbar_widgets::IslandFace;
 
-use host::IslandHost;
+use host::{IslandHost, IslandPlace};
 
 /// Space between a chip's leading and trailing regions.
 const CHIP_GAP: f32 = 8.0;
@@ -30,11 +30,11 @@ const PANEL_GAP: f32 = 12.0;
 const PANEL_PAD_X: f32 = 16.0;
 const PANEL_PAD_Y: f32 = 8.0;
 
-fn host(cx: &mut Cx, bar: Bar, activity: &Arc<Activity>, compact: bool) -> IslandHost {
+fn host(cx: &mut Cx, bar: Bar, activity: &Arc<Activity>, place: IslandPlace) -> IslandHost {
     IslandHost {
         bar,
         activity: activity.clone(),
-        compact,
+        place,
         commands: bar.state.with(cx, |state| state.services.live.sender()),
     }
 }
@@ -52,7 +52,7 @@ fn region(cx: &mut Cx, host: &IslandHost, region: Region) -> Option<AnyView> {
 pub(crate) fn chip(bar: Bar, face: IslandFace) -> AnyView {
     component(move |cx| {
         provide_derived_theme(cx, move |runtime| bar.palette.get(runtime).island.theme);
-        let host = host(cx, bar, &face.activity, true);
+        let host = host(cx, bar, &face.activity, IslandPlace::Chip);
         let parts: Vec<AnyView> = match face.presentation {
             Presentation::Compact => [Region::CompactLeading, Region::CompactTrailing]
                 .into_iter()
@@ -78,7 +78,7 @@ pub(crate) fn chip(bar: Bar, face: IslandFace) -> AnyView {
 pub(crate) fn panel(bar: Bar, face: IslandFace) -> AnyView {
     component(move |cx| {
         provide_derived_theme(cx, move |runtime| bar.palette.get(runtime).island.theme);
-        let host = host(cx, bar, &face.activity, false);
+        let host = host(cx, bar, &face.activity, IslandPlace::Panel);
         let leading = region(cx, &host, Region::ExpandedLeading);
         // The center fills the row even when empty, so trailing keeps to the
         // right edge.

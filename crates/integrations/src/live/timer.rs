@@ -204,7 +204,9 @@ impl LiveSource for TimerSource {
                                 feed.retire(id);
                             }
                         }
-                        Some(Signal::Steer(Steer::Seek(..) | Steer::Event(..))) => {}
+                        Some(Signal::Steer(
+                            Steer::Action(..) | Steer::Seek(..) | Steer::Event(..),
+                        )) => {}
                         None => return,
                     }
                 }

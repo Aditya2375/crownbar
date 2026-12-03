@@ -19,8 +19,8 @@ use workspace::{Listed, Shown, Workspace, WorkspaceRequest};
 
 use crate::{
     live::{
-        Accent, Activity, App, Caption, Control, Feed, Glyph, LiveSource, Origin, Signal, Steer,
-        Urgency,
+        Accent, ActionPress, Activity, App, Caption, Control, Feed, Glyph, LiveSource, Origin,
+        Signal, Steer, Urgency,
     },
     util::{deadline::sleep_until, proc, text::gist},
 };
@@ -33,6 +33,9 @@ const DONE_LINGER: Duration = Duration::from_secs(8);
 const FAILED_LINGER: Duration = Duration::from_secs(30);
 /// How often sessions are checked for an agent that died without saying so.
 const PRUNE_EVERY: Duration = Duration::from_secs(5);
+/// How long the bar waits before it asks an unreachable computer-use daemon
+/// for an agent's window again.
+const WINDOW_RETRY: Duration = Duration::from_secs(10);
 
 #[derive(Default)]
 pub struct AgentSource {
@@ -42,7 +45,17 @@ pub struct AgentSource {
     control: Option<ControlConnection>,
     /// The buttons each chip showed when it was last published, so a press
     /// is the button the user saw.
-    offered: HashMap<Arc<str>, Vec<ChipAction>>,
+    offered: HashMap<Arc<str>, Offered>,
+    /// The revision that the next new list of buttons gets.
+    next_revision: u32,
+}
+
+/// A chip's buttons, with the revision its activity carries. A press made on
+/// another revision is refused, because its index can name another button.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Offered {
+    actions: Vec<ChipAction>,
+    revision: u32,
 }
 
 /// Where an agent's window is, as far as the bar knows.
@@ -52,9 +65,40 @@ enum AgentWindow {
     #[default]
     Unknown,
     Found(Arc<str>),
-    /// Looked for and not found: the agent runs with no window of its own,
-    /// or the computer-use daemon is not there.
+    /// Looked for and not found: the agent runs with no window of its own.
     Missing,
+    /// The computer-use daemon did not answer, so the window is looked for
+    /// again after `retry_at`.
+    Unreachable {
+        retry_at: Instant,
+    },
+}
+
+impl AgentWindow {
+    fn looked_up(lookup: Result<Option<String>, window::DaemonUnreachable>, now: Instant) -> Self {
+        match lookup {
+            Ok(Some(window)) => Self::Found(Arc::from(window)),
+            Ok(None) => Self::Missing,
+            Err(_) => Self::Unreachable {
+                retry_at: now + WINDOW_RETRY,
+            },
+        }
+    }
+
+    fn due(&self, now: Instant) -> bool {
+        match self {
+            Self::Unknown => true,
+            Self::Unreachable { retry_at } => *retry_at <= now,
+            Self::Found(_) | Self::Missing => false,
+        }
+    }
+
+    fn retry_at(&self) -> Option<Instant> {
+        match self {
+            Self::Unreachable { retry_at } => Some(*retry_at),
+            _ => None,
+        }
+    }
 }
 
 struct Session {
@@ -227,12 +271,13 @@ impl Session {
 }
 
 /// What a tool call is doing, in a few words: the agent's own summary of it,
-/// or its verb and subject, such as `Editing bar.rs`.
+/// or its verb and subject, such as `Editing bar.rs`, when the summary leaves
+/// no words.
 fn doing(verb: ToolVerb, subject: &str, summary: Option<&str>) -> String {
-    match summary.filter(|summary| !summary.trim().is_empty()) {
-        Some(summary) => gist(summary, DOING_WORDS),
-        None => gist(&format!("{} {subject}", verb.gerund()), DOING_WORDS),
-    }
+    summary
+        .map(|summary| gist(summary, DOING_WORDS))
+        .filter(|words| !words.is_empty())
+        .unwrap_or_else(|| gist(&format!("{} {subject}", verb.gerund()), DOING_WORDS))
 }
 
 fn project(cwd: &str) -> Arc<str> {
@@ -275,9 +320,11 @@ impl AgentSource {
         if !report.cwd.is_empty() {
             session.project = project(&report.cwd);
         }
-        for workspace in &mut self.workspaces {
-            if workspace.listed.serves(report.pid) {
-                workspace.hook_reported();
+        if report.event == AgentEvent::Paused {
+            for workspace in &mut self.workspaces {
+                if workspace.listed.serves(report.pid) {
+                    workspace.hook_reported();
+                }
             }
         }
         match session.hear(report.event, now) {
@@ -286,12 +333,22 @@ impl AgentSource {
         }
     }
 
-    /// Takes the compositor's listing of the agent workspaces.
+    /// Takes the compositor's listing of the agent workspaces. A dismissed
+    /// chip comes back when its workspace changes state, so the user sees
+    /// the buttons of the new state.
     fn list(&mut self, listing: Vec<Listed>, feed: &Feed<AgentReport>) {
         let sessions = &self.sessions;
         let has_hooks = |listed: &Listed| sessions.iter().any(|session| listed.serves(session.pid));
-        for gone in workspace::reconcile(&mut self.workspaces, listing, has_hooks) {
+        let reconciled = workspace::reconcile(&mut self.workspaces, listing, has_hooks);
+        for gone in reconciled.gone {
             feed.retire(gone);
+        }
+        for changed in reconciled.changed_state {
+            for session in &mut self.sessions {
+                if changed.serves(session.pid) {
+                    session.dismissed = false;
+                }
+            }
         }
     }
 
@@ -304,13 +361,20 @@ impl AgentSource {
         }
     }
 
-    /// Press the button at `index` on chip `id`.
-    async fn act(&mut self, id: &str, index: u8) {
-        let Some(&action) = self
-            .offered
-            .get(id)
-            .and_then(|actions| actions.get(usize::from(index)))
-        else {
+    /// The button that `press` on chip `id` names, when the chip still shows
+    /// the buttons the user pressed on.
+    fn pressed(&self, id: &str, press: ActionPress) -> Option<ChipAction> {
+        let offered = self.offered.get(id)?;
+        if offered.revision != press.revision {
+            log::debug!("a press on an older button row of {id} is ignored");
+            return None;
+        }
+        offered.actions.get(usize::from(press.index)).copied()
+    }
+
+    /// Press the button that `press` names on chip `id`.
+    async fn act(&mut self, id: &str, press: ActionPress) {
+        let Some(action) = self.pressed(id, press) else {
             return;
         };
         match action {
@@ -340,14 +404,13 @@ impl AgentSource {
         }
     }
 
-    /// Look for the window of every session whose window is not known yet.
-    async fn find_windows(&mut self) {
+    /// Look for the window of every session whose window is not known yet,
+    /// or whose last look found no daemon.
+    async fn find_windows(&mut self, now: Instant) {
         for session in &mut self.sessions {
-            if session.window == AgentWindow::Unknown {
-                session.window = match self.windows.running(session.pid).await {
-                    Some(window) => AgentWindow::Found(Arc::from(window)),
-                    None => AgentWindow::Missing,
-                };
+            if session.window.due(now) {
+                let lookup = self.windows.running(session.pid).await;
+                session.window = AgentWindow::looked_up(lookup, now);
             }
         }
     }
@@ -364,10 +427,8 @@ impl AgentSource {
             return;
         }
         session.window = match self.windows.running(session.pid).await {
-            Some(window) if self.windows.focus(&window).await => {
-                AgentWindow::Found(Arc::from(window))
-            }
-            _ => AgentWindow::Missing,
+            Ok(Some(window)) if !self.windows.focus(&window).await => AgentWindow::Missing,
+            lookup => AgentWindow::looked_up(lookup, Instant::now()),
         };
     }
 
@@ -394,7 +455,19 @@ impl AgentSource {
             }
             alive
         });
-        self.offered.clear();
+        let mut last_offered = std::mem::take(&mut self.offered);
+        let mut offer = |id: &Arc<str>, actions: Vec<ChipAction>| -> u32 {
+            let revision = match last_offered.remove(id) {
+                Some(last) if last.actions == actions => last.revision,
+                _ => {
+                    self.next_revision = self.next_revision.wrapping_add(1);
+                    self.next_revision
+                }
+            };
+            self.offered
+                .insert(id.clone(), Offered { actions, revision });
+            revision
+        };
         for session in &mut self.sessions {
             if session.expired(now) {
                 session.phase = Phase::Idle;
@@ -410,8 +483,8 @@ impl AgentSource {
             }
             let window_known = matches!(session.window, AgentWindow::Found(_));
             let actions = ChipAction::offered(window_known, workspace.map(|(_, shown)| shown));
-            feed.show(session.activity(feed, now, workspace, &actions));
-            self.offered.insert(session.id.clone(), actions);
+            let activity = session.activity(feed, now, workspace, &actions);
+            feed.show(activity.revision(offer(&session.id, actions)));
         }
         for workspace in &self.workspaces {
             let identifier = &workspace.listed.identifier;
@@ -424,16 +497,21 @@ impl AgentSource {
                 continue;
             }
             let actions = ChipAction::offered(false, Some(workspace.shown(false)));
-            feed.show(workspace.activity(feed.key(identifier.clone()), &actions));
-            self.offered.insert(identifier.clone(), actions);
+            let activity = workspace.activity(feed.key(identifier.clone()), &actions);
+            feed.show(activity.revision(offer(identifier, actions)));
         }
     }
 
     fn deadline(&self, now: Instant) -> Option<Instant> {
         let prune = (!self.sessions.is_empty()).then(|| now + PRUNE_EVERY);
+        let window_retries = self
+            .sessions
+            .iter()
+            .filter_map(|session| session.window.retry_at());
         self.sessions
             .iter()
             .filter_map(Session::deadline)
+            .chain(window_retries)
             .chain(prune)
             .min()
     }
@@ -444,9 +522,17 @@ impl LiveSource for AgentSource {
     const ORIGIN: Origin = Origin::Agent;
 
     async fn run(mut self, mut feed: Feed<Self::Input>) {
-        self.control = ControlConnection::connect()
-            .inspect_err(|error| log::info!("agent workspaces unavailable: {error}"))
-            .ok();
+        self.control = match tokio::task::spawn_blocking(ControlConnection::connect).await {
+            Ok(Ok(control)) => Some(control),
+            Ok(Err(error)) => {
+                log::info!("agent workspaces unavailable: {error}");
+                None
+            }
+            Err(error) => {
+                log::warn!("connecting for agent workspaces failed: {error}");
+                None
+            }
+        };
         loop {
             let deadline = self.deadline(Instant::now());
             tokio::select! {
@@ -462,15 +548,13 @@ impl LiveSource for AgentSource {
                         }
                     }
                     Some(Signal::Steer(Steer::Control(id, Control::Dismiss))) => self.dismiss(&id),
-                    Some(Signal::Steer(Steer::Control(id, Control::Action(index)))) => {
-                        self.act(&id, index).await;
-                    }
+                    Some(Signal::Steer(Steer::Action(id, press))) => self.act(&id, press).await,
                     Some(Signal::Steer(_)) => continue,
                     None => return,
                 },
                 _ = sleep_until(deadline) => {}
             }
-            self.find_windows().await;
+            self.find_windows(Instant::now()).await;
             self.publish(&feed, Instant::now());
         }
     }
@@ -559,6 +643,8 @@ mod tests {
             "Run bar's unit"
         );
         assert_eq!(doing(ToolVerb::Read, "a.rs", Some("  ")), "Reading a.rs");
+        assert_eq!(doing(ToolVerb::Read, "a.rs", Some("the")), "Reading a.rs");
+        assert_eq!(doing(ToolVerb::Read, "a.rs", Some("...")), "Reading a.rs");
     }
 
     fn listed(pid: u32, state: workspace::WorkspaceState) -> Listed {
@@ -587,7 +673,10 @@ mod tests {
         );
         source.publish(&feed, now);
         assert_eq!(
-            source.offered.get("s1").map(Vec::as_slice),
+            source
+                .offered
+                .get("s1")
+                .map(|offered| offered.actions.as_slice()),
             Some(
                 [
                     ChipAction::Workspace(WorkspaceRequest::Watch),
@@ -609,7 +698,10 @@ mod tests {
         source.publish(&feed, now);
         assert!(!source.offered.contains_key("s1"));
         assert_eq!(
-            source.offered.get("agent-1").map(Vec::as_slice),
+            source
+                .offered
+                .get("agent-1")
+                .map(|offered| offered.actions.as_slice()),
             Some(
                 [
                     ChipAction::Workspace(WorkspaceRequest::Resume),
@@ -635,6 +727,83 @@ mod tests {
         source.hear(report(AgentEvent::Paused), now);
         assert_eq!(source.workspaces[0].shown(true), Shown::Paused);
         assert_eq!(source.sessions[0].phase, Phase::Paused);
+    }
+
+    #[test]
+    fn a_press_on_an_older_row_of_buttons_does_nothing() {
+        let now = Instant::now();
+        let feed = Feed::detached(Origin::Agent);
+        let mut source = AgentSource::default();
+        source.list(vec![listed(0, workspace::WorkspaceState::Working)], &feed);
+        source.publish(&feed, now);
+        let working = source.offered["agent-1"].revision;
+        source.publish(&feed, now);
+        assert_eq!(source.offered["agent-1"].revision, working);
+        let take_over = ActionPress {
+            index: 1,
+            revision: working,
+        };
+        assert_eq!(
+            source.pressed("agent-1", take_over),
+            Some(ChipAction::Workspace(WorkspaceRequest::TakeOver))
+        );
+
+        source.list(vec![listed(0, workspace::WorkspaceState::Paused)], &feed);
+        source.publish(&feed, now);
+        let paused = source.offered["agent-1"].revision;
+        assert_ne!(paused, working);
+        assert_eq!(source.pressed("agent-1", take_over), None);
+        assert_eq!(
+            source.pressed(
+                "agent-1",
+                ActionPress {
+                    index: 1,
+                    revision: paused
+                }
+            ),
+            Some(ChipAction::Workspace(WorkspaceRequest::Stop))
+        );
+    }
+
+    #[test]
+    fn a_dismissed_chip_comes_back_when_its_workspace_changes_state() {
+        let now = Instant::now();
+        let feed = Feed::detached(Origin::Agent);
+        let pid = std::process::id();
+        let mut source = AgentSource::default();
+        source.hear(report(AgentEvent::Prompted), now);
+        source.list(vec![listed(pid, workspace::WorkspaceState::Working)], &feed);
+        source.dismiss("s1");
+        source.list(vec![listed(pid, workspace::WorkspaceState::Working)], &feed);
+        assert!(!source.sessions[0].shown(true));
+
+        source.list(vec![listed(pid, workspace::WorkspaceState::Paused)], &feed);
+        assert!(source.sessions[0].shown(true));
+    }
+
+    #[test]
+    fn only_the_pause_report_ends_pausing() {
+        let now = Instant::now();
+        let feed = Feed::detached(Origin::Agent);
+        let pid = std::process::id();
+        let mut source = AgentSource::default();
+        source.hear(report(AgentEvent::Prompted), now);
+        source.list(vec![listed(pid, workspace::WorkspaceState::Working)], &feed);
+        source.ask("s1", WorkspaceRequest::TakeOver);
+        source.list(vec![listed(pid, workspace::WorkspaceState::Paused)], &feed);
+        source.hear(report(AgentEvent::ToolDone), now);
+        assert_eq!(source.workspaces[0].shown(true), Shown::Pausing);
+    }
+
+    #[test]
+    fn an_unreachable_daemon_is_asked_again_later() {
+        let now = Instant::now();
+        let unreachable = AgentWindow::looked_up(Err(window::DaemonUnreachable), now);
+        assert!(!unreachable.due(now));
+        assert!(unreachable.due(now + WINDOW_RETRY));
+        assert_eq!(unreachable.retry_at(), Some(now + WINDOW_RETRY));
+        assert_eq!(AgentWindow::looked_up(Ok(None), now), AgentWindow::Missing);
+        assert!(!AgentWindow::Missing.due(now + WINDOW_RETRY));
     }
 
     #[test]

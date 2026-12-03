@@ -46,7 +46,9 @@ struct Listing {
 }
 
 impl ControlConnection {
-    /// Must be called on a tokio runtime with IO enabled.
+    /// Makes a round trip to the compositor, which can wait without a time
+    /// limit, so call it on a blocking thread of a tokio runtime with IO
+    /// enabled, as `tokio::task::spawn_blocking` gives.
     pub fn connect() -> Result<Self, ControlError> {
         let connection = Connection::connect_to_env()?;
         let (globals, queue) = registry_queue_init::<Listing>(&connection)?;

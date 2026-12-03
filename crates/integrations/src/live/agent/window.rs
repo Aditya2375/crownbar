@@ -19,6 +19,11 @@ const NOT_AN_AGENT: u32 = 0;
 /// The longest the bar waits for the daemon before it gives up on a request.
 const REPLY_TIMEOUT: Duration = Duration::from_millis(500);
 
+/// The computer-use daemon is not there or did not answer in time.
+#[derive(Debug, thiserror::Error)]
+#[error("the computer-use daemon did not answer")]
+pub struct DaemonUnreachable;
+
 /// A connection to the computer-use daemon, made on first use and made again
 /// after it fails.
 #[derive(Default)]
@@ -28,12 +33,13 @@ pub struct Windows {
 
 impl Windows {
     /// The identifier of the window whose process runs `pid`, such as the
-    /// terminal an agent works in.
-    pub async fn running(&mut self, pid: u32) -> Option<String> {
+    /// terminal an agent works in; `None` when the daemon knows no such
+    /// window.
+    pub async fn running(&mut self, pid: u32) -> Result<Option<String>, DaemonUnreachable> {
         let windows = self
             .call::<daemon::list_windows>(&daemon::list_windows {})
             .await?;
-        closest_window(&windows, &proc::lineage(pid)).map(|window| window.identifier.clone())
+        Ok(closest_window(&windows, &proc::lineage(pid)).map(|window| window.identifier.clone()))
     }
 
     /// Bring `window` forward. Returns whether the daemon did.
@@ -41,24 +47,26 @@ impl Windows {
         let window = window.to_owned();
         self.call::<daemon::focus>(&daemon::focus { window })
             .await
-            .is_some()
+            .is_ok()
     }
 
-    async fn call<M: MethodMsg>(&mut self, args: &M::Args) -> Option<M::Reply> {
+    async fn call<M: MethodMsg>(&mut self, args: &M::Args) -> Result<M::Reply, DaemonUnreachable> {
         let client = match &mut self.client {
             Some(client) => client,
-            None => self.client.insert(introduce().await?),
+            None => self
+                .client
+                .insert(introduce().await.ok_or(DaemonUnreachable)?),
         };
         match timeout(REPLY_TIMEOUT, client.call::<M>(args, Vec::new())).await {
-            Ok(Ok(reply)) => Some(reply),
+            Ok(Ok(reply)) => Ok(reply),
             Ok(Err(error)) => {
                 log::debug!("computer-use daemon: {error}");
                 self.client = None;
-                None
+                Err(DaemonUnreachable)
             }
             Err(_) => {
                 self.client = None;
-                None
+                Err(DaemonUnreachable)
             }
         }
     }

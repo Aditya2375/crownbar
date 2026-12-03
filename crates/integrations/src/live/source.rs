@@ -10,14 +10,26 @@ pub enum BoardUpdate {
     Retire(ActivityKey),
 }
 
+/// A press of an activity's own button, as the user saw the activity.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ActionPress {
+    /// The place of the button among the activity's actions.
+    pub index: u8,
+    /// The [`Activity::revision`] the button was pressed on.
+    pub revision: u32,
+}
+
 /// The pointer, acting on one of a source's chips.
 #[derive(Clone, Debug)]
 pub enum Steer {
     Control(Arc<str>, Control),
+    /// A press of a [`Control::Action`].
+    Action(Arc<str>, ActionPress),
     /// A seek to ∈ [0, 1] along the chip's progress.
     Seek(Arc<str>, f32),
-    /// An input on a node of a plugin's island, for the plugin to answer.
-    Event(Arc<str>, crownplugin_proto::UiEvent),
+    /// An input on a node of a plugin's island, for the plugin to answer,
+    /// with the [`Activity::revision`] of the island the user acted on.
+    Event(Arc<str>, u32, crownplugin_proto::UiEvent),
 }
 
 pub enum Signal<I> {
