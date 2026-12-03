@@ -16,11 +16,14 @@ pub struct App {
 
 impl App {
     /// The app with the desktop entry `desktop_id`, such as `spotify` or
-    /// `org.gnome.Lollypop`, with the icon that entry names.
-    pub fn from_desktop_entry(desktop_id: &str) -> Self {
-        Self {
-            icon: app_icon::find(desktop_id),
-            color: None,
-        }
+    /// `org.gnome.Lollypop`, with the icon that entry names. The lookup reads
+    /// files, so it runs on a blocking thread.
+    pub async fn from_desktop_entry(desktop_id: &str) -> Self {
+        let desktop_id = desktop_id.to_owned();
+        let icon = tokio::task::spawn_blocking(move || app_icon::find(&desktop_id))
+            .await
+            .ok()
+            .flatten();
+        Self { icon, color: None }
     }
 }

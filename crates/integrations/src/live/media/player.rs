@@ -99,7 +99,7 @@ impl MprisPlayer {
             name,
             player,
             identity,
-            look: App::from_desktop_entry(&desktop_entry),
+            look: App::from_desktop_entry(&desktop_entry).await,
         })
     }
 
