@@ -36,10 +36,13 @@ impl TrackMetadata {
     }
 }
 
-/// The path of a `file://` URI; `None` for any other kind of URL.
+/// The path of a `file://` URI with no authority or the `localhost` authority; `None` for
+/// any other URL, such as one on another host.
 fn local_file(url: &str) -> Option<String> {
-    url.strip_prefix("file://")
-        .map(crate::util::percent::decode)
+    let rest = url.strip_prefix("file://")?;
+    let path = rest.strip_prefix("localhost").unwrap_or(rest);
+    path.starts_with('/')
+        .then(|| crate::util::percent::decode(path))
 }
 
 fn unwrap_variant<'v>(value: &'v Value<'v>) -> &'v Value<'v> {
@@ -127,5 +130,19 @@ mod tests {
         ]);
         assert_eq!(TrackMetadata::from_map(&metadata), TrackMetadata::default());
         Ok(())
+    }
+
+    #[test]
+    fn a_local_file_uri_gives_its_path() {
+        assert_eq!(
+            local_file("file:///tmp/cover%20art.png").as_deref(),
+            Some("/tmp/cover art.png")
+        );
+        assert_eq!(
+            local_file("file://localhost/tmp/cover.png").as_deref(),
+            Some("/tmp/cover.png")
+        );
+        assert_eq!(local_file("file://example.com/tmp/cover.png"), None);
+        assert_eq!(local_file("https://example.com/cover.png"), None);
     }
 }
