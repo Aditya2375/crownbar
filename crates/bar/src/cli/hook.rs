@@ -139,8 +139,39 @@ fn tool_label(name: &str) -> &str {
 /// `<server>__begin_task` for Gemini, `<server>_begin_task` for opencode.
 fn starts_task(name: &str) -> bool {
     name.strip_suffix(BEGIN_TASK).is_some_and(|server| {
-        server.ends_with('_') && server.trim_end_matches('_').ends_with(COMPUTER_USE_SERVER)
+        server.ends_with('_')
+            && server
+                .trim_end_matches('_')
+                .strip_suffix(COMPUTER_USE_SERVER)
+                .is_some_and(|rest| rest.is_empty() || rest.ends_with('_'))
     })
+}
+
+/// Whether a tool call waits while the user has taken over the agent.
+/// `begin_task` of the computer-use server does not: it starts the task that
+/// the user can take over.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Hold {
+    Applies,
+    Exempt,
+}
+
+/// What the bar hears after the hold ends.
+#[derive(Debug, PartialEq, Eq)]
+enum AfterHold {
+    Nothing,
+    /// The call runs after a pause, so the bar shows the tool again.
+    ToolAgain,
+    /// The call does not run, so no `PostToolUse` hook ends it.
+    ToolDone,
+}
+
+const fn after_hold(paused: bool, verdict: Verdict) -> AfterHold {
+    match (paused, verdict) {
+        (false, Verdict::Allow) => AfterHold::Nothing,
+        (true, Verdict::Allow) => AfterHold::ToolAgain,
+        (_, Verdict::Block) => AfterHold::ToolDone,
+    }
 }
 
 fn report(tool: AgentTool, hook: Hook, pid: u32) -> Option<AgentReport> {
@@ -156,11 +187,11 @@ fn report(tool: AgentTool, hook: Hook, pid: u32) -> Option<AgentReport> {
 /// Reports the hook to the bar. Before a tool call, it also holds the call
 /// while the user has taken over the agent, and the bar shows the agent as
 /// paused meanwhile.
-fn verdict(bar: &mut Bar, report: Option<AgentReport>, starts_task: bool) -> Verdict {
+fn verdict(bar: &mut Bar, report: Option<AgentReport>, hold: Hold) -> Verdict {
     let Some(report) = report else {
         return Verdict::Allow;
     };
-    if starts_task || !matches!(report.event, AgentEvent::Tool { .. }) {
+    if hold == Hold::Exempt || !matches!(report.event, AgentEvent::Tool { .. }) {
         bar.send(|bar| bar.report_agent(report));
         return Verdict::Allow;
     }
@@ -170,10 +201,10 @@ fn verdict(bar: &mut Bar, report: Option<AgentReport>, starts_task: bool) -> Ver
         paused = true;
         bar.send(|bar| bar.report_agent(with_event(&report, AgentEvent::Paused)));
     });
-    match (paused, verdict) {
-        (false, _) => {}
-        (true, Verdict::Allow) => bar.send(|bar| bar.report_agent(report)),
-        (true, Verdict::Block) => {
+    match after_hold(paused, verdict) {
+        AfterHold::Nothing => {}
+        AfterHold::ToolAgain => bar.send(|bar| bar.report_agent(report)),
+        AfterHold::ToolDone => {
             bar.send(|bar| bar.report_agent(with_event(&report, AgentEvent::ToolDone)));
         }
     }
@@ -207,12 +238,17 @@ pub fn run(tool: AgentTool, argument: Option<&str>) -> ExitCode {
         }
     };
     let hook = serde_json::from_str::<Hook>(payload).ok();
-    let begins_task = hook
+    let hold = if hook
         .as_ref()
         .and_then(|hook| hook.tool_name.as_deref())
-        .is_some_and(starts_task);
+        .is_some_and(starts_task)
+    {
+        Hold::Exempt
+    } else {
+        Hold::Applies
+    };
     let report = hook.and_then(|hook| report(tool, hook, ancestry::agent_pid()));
-    let verdict = verdict(&mut Bar::connect(), report, begins_task);
+    let verdict = verdict(&mut Bar::connect(), report, hold);
     answer(&reply(tool, verdict))
 }
 
@@ -238,11 +274,20 @@ mod tests {
         for name in [
             "mcp__crownos-computer-use__act",
             "mcp__other__begin_task",
+            "mcp__xcrownos-computer-use__begin_task",
             "begin_task",
             "mcp__crownos-computer-use__begin_tasks",
         ] {
             assert!(!starts_task(name), "{name}");
         }
+    }
+
+    #[test]
+    fn a_blocked_call_always_ends_its_tool() {
+        assert_eq!(after_hold(false, Verdict::Allow), AfterHold::Nothing);
+        assert_eq!(after_hold(true, Verdict::Allow), AfterHold::ToolAgain);
+        assert_eq!(after_hold(true, Verdict::Block), AfterHold::ToolDone);
+        assert_eq!(after_hold(false, Verdict::Block), AfterHold::ToolDone);
     }
 
     #[test]
