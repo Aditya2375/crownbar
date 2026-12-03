@@ -21,14 +21,17 @@ const SHADOW_ALPHA: f32 = 0.30;
 const SHADOW_BLUR: f32 = 6.0;
 const SHADOW_DROP: f32 = 1.0;
 const RIM_ALPHA: f32 = 0.10;
-/// The most light an app-colored capsule gives back, so white ink on it keeps
-/// a contrast of 3.5 : 1 or more.
+/// The most light an app-colored capsule gives back in any state, so white
+/// ink on it keeps a contrast of 3.5 : 1 or more.
 const APP_FILL_MAX_LUMINANCE: f32 = 0.24;
 /// How far the bottom of an app-colored capsule goes toward black.
 const APP_FILL_SHADE: f32 = 0.22;
 /// How far an app-colored capsule goes toward white at rest, under the
 /// pointer, and while its panel is open.
 const APP_FILL_LIFTS: [f32; 3] = [0.0, 0.08, 0.14];
+const APP_FILL_MAX_LIFT: f32 = APP_FILL_LIFTS[2];
+/// Halvings in the search for the light an app color keeps.
+const DIMMING_SEARCH_STEPS: u32 = 24;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct IslandLook {
@@ -95,17 +98,30 @@ impl IslandLook {
     }
 }
 
-/// `color` with its light scaled down to [`APP_FILL_MAX_LUMINANCE`] when it
-/// gives back more, keeping its hue.
+/// `color` with its light scaled down, keeping its hue, until it gives back
+/// no more than [`APP_FILL_MAX_LUMINANCE`] also with the largest lift toward
+/// white. So white ink reads in every state, and each state stays lighter
+/// than the one before.
 fn readable_under_white(color: Color) -> Color {
     let color = opaque(color);
-    let luminance = relative_luminance(color);
-    if luminance <= APP_FILL_MAX_LUMINANCE {
+    let lifted_luminance = |base: Color| relative_luminance(base.lerp(WHITE, APP_FILL_MAX_LIFT));
+    if lifted_luminance(color) <= APP_FILL_MAX_LUMINANCE {
         return color;
     }
-    let scale = APP_FILL_MAX_LUMINANCE / luminance;
-    let dim = |channel: f32| to_encoded(to_linear(channel) * scale);
-    Color::new(dim(color.r), dim(color.g), dim(color.b), 1.0)
+    let dimmed = |scale: f32| {
+        let dim = |channel: f32| to_encoded(to_linear(channel) * scale);
+        Color::new(dim(color.r), dim(color.g), dim(color.b), 1.0)
+    };
+    let (mut readable, mut too_light) = (0.0_f32, 1.0_f32);
+    for _ in 0..DIMMING_SEARCH_STEPS {
+        let middle = f32::midpoint(readable, too_light);
+        if lifted_luminance(dimmed(middle)) <= APP_FILL_MAX_LUMINANCE {
+            readable = middle;
+        } else {
+            too_light = middle;
+        }
+    }
+    dimmed(readable)
 }
 
 #[cfg(test)]
@@ -114,10 +130,15 @@ mod tests {
     use crate::util::contrast::contrast_ratio;
 
     #[test]
-    fn white_ink_reads_on_every_app_color() {
+    fn white_ink_reads_on_every_app_color_in_every_state() {
         for color in [rgb(0xFF_EB_3B), rgb(0x1D_B9_54), rgb(0xD9_77_57), WHITE] {
-            let fill = IslandLook::app_fill(color, PillState::Rest);
-            assert!(contrast_ratio(WHITE, fill.start) >= 3.5, "{color:?}");
+            let tops = [PillState::Rest, PillState::Hovered, PillState::Active]
+                .map(|state| IslandLook::app_fill(color, state).start);
+            for top in tops {
+                assert!(contrast_ratio(WHITE, top) >= 3.5, "{color:?} {top:?}");
+            }
+            let [rest, hovered, active] = tops.map(relative_luminance);
+            assert!(rest < hovered && hovered < active, "{color:?}");
         }
     }
 
