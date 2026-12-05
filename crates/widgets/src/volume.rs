@@ -21,12 +21,14 @@ use crate::{
 use crownbar_integrations::{
     Services,
     audio::{AudioCommand, AudioState, Device, DeviceKind, MAX_LEVEL, NodeId, Stream, Volume},
+    bluetooth::{BluetoothState, BtDevice},
     crownlink::{self, DeviceId, Feature, PhoneDevice, PhoneState},
     link::{self, SettingsPane},
 };
 
 pub struct VolumeWidget {
     audio: Snapshot<AudioState>,
+    bluetooth: Snapshot<BluetoothState>,
     phones: Snapshot<PhoneState>,
     level: Spring,
     muted: Spring,
@@ -49,6 +51,7 @@ impl VolumeWidget {
     pub fn new() -> Self {
         Self {
             audio: Snapshot::default(),
+            bluetooth: Snapshot::default(),
             phones: Snapshot::default(),
             level: Spring::new(0.0),
             muted: Spring::new(0.0),
@@ -99,7 +102,7 @@ impl VolumeWidget {
         level_row(&mut panel, output_rune, output.map(|d| (d.id, d.volume)));
         if !audio.outputs.is_empty() {
             section(&mut panel, "Output");
-            device_rows(&mut panel, &audio.outputs, Target::Output);
+            device_rows(&mut panel, &audio.outputs, &self.bluetooth.paired, Target::Output);
         }
 
         application_rows(&mut panel, audio.playing());
@@ -111,7 +114,7 @@ impl VolumeWidget {
         if !audio.inputs.is_empty() {
             let input = audio.default_input().map(|d| (d.id, d.volume));
             level_row(&mut panel, Rune::Microphone, input);
-            device_rows(&mut panel, &audio.inputs, Target::Input);
+            device_rows(&mut panel, &audio.inputs, &self.bluetooth.paired, Target::Input);
         }
         phone_mics.for_each(|device| phone_mic_row(&mut panel, device));
         // No level meter is possible — pipewire-native has no stream API —
@@ -154,7 +157,8 @@ impl BarWidget for VolumeWidget {
 
     fn sync(&mut self, services: &Services) -> bool {
         self.phones.replace(services.crownlink.read());
-        if !self.audio.replace(services.audio.read()) {
+        let bluetooth = self.bluetooth.replace(services.bluetooth.read());
+        if !self.audio.replace(services.audio.read()) && !bluetooth {
             return false;
         }
         self.retarget()
@@ -256,16 +260,29 @@ fn level_row(panel: &mut PanelBuilder<Target>, icon: Rune, node: Option<(NodeId,
 fn device_rows(
     panel: &mut PanelBuilder<Target>,
     devices: &[Device],
+    paired: &[BtDevice],
     target: impl Fn(NodeId) -> Target,
 ) {
     for device in devices {
-        panel.action(
-            Item::new(&device.description)
-                .icon(Icon::Rune(rune_for(device.kind)))
-                .selected(device.default)
-                .row(),
-            target(device.id),
-        );
+        let mut item = Item::new(&device.description)
+            .icon(Icon::Rune(rune_for(device.kind)))
+            .selected(device.default);
+        // The same battery the Bluetooth panel shows, found by the node's bluez address.
+        if let Some(battery) = device
+            .bluetooth_address
+            .as_ref()
+            .and_then(|address| {
+                paired
+                    .iter()
+                    .find(|paired| paired.connected && paired.address.to_string() == *address)
+            })
+            .and_then(|paired| paired.battery)
+        {
+            item = item
+                .detail(format!("{battery}%"))
+                .battery(battery as f32 / 100.0);
+        }
+        panel.action(item.row(), target(device.id));
     }
 }
 
@@ -364,6 +381,70 @@ mod tests {
             .map(|(_, item)| (item.label.as_str(), item.selected))
             .collect();
         assert_eq!(chosen, [("OnePlus 11 5G", true), ("Pixel 8", false)]);
+    }
+
+    fn audio_device(address: Option<&str>) -> Device {
+        Device {
+            id: 7,
+            name: "bluez_output.aa.bb".into(),
+            description: "Earbuds".into(),
+            kind: DeviceKind::Bluetooth,
+            volume: Volume::default(),
+            default: true,
+            card: None,
+            card_port: None,
+            priority: 0,
+            bluetooth_address: address.map(str::to_owned),
+        }
+    }
+
+    fn paired_battery(connected: bool, battery: Option<u8>) -> BluetoothState {
+        BluetoothState {
+            paired: vec![BtDevice {
+                address: "AA:BB:CC:DD:EE:FF".parse().unwrap(),
+                name: "Earbuds".into(),
+                kind: crownbar_integrations::bluetooth::DeviceKind::Headset,
+                paired: true,
+                connected,
+                busy: false,
+                battery,
+                signal: None,
+            }],
+            ..BluetoothState::default()
+        }
+    }
+
+    #[test]
+    fn a_connected_bluetooth_device_shows_its_battery() {
+        let mut widget = VolumeWidget::new();
+        let mut audio = AudioState::default();
+        audio.outputs = vec![audio_device(Some("AA:BB:CC:DD:EE:FF"))];
+        widget.audio.replace(Arc::new(audio));
+        widget.bluetooth.replace(Arc::new(paired_battery(true, Some(82))));
+        let spec = widget.panel();
+        let output = section_items(&spec, "Output");
+        assert_eq!(output.len(), 1);
+        assert_eq!(output[0].1.detail.as_deref(), Some("82%"));
+        assert_eq!(output[0].1.battery, Some(0.82));
+    }
+
+    #[test]
+    fn a_disconnected_device_and_a_missing_report_hide_the_battery() {
+        let mut widget = VolumeWidget::new();
+        let mut audio = AudioState::default();
+        audio.outputs = vec![audio_device(Some("AA:BB:CC:DD:EE:FF"))];
+        widget.audio.replace(Arc::new(audio));
+        widget
+            .bluetooth
+            .replace(Arc::new(paired_battery(false, Some(82))));
+        let spec = widget.panel();
+        assert_eq!(section_items(&spec, "Output")[0].1.detail, None);
+
+        widget
+            .bluetooth
+            .replace(Arc::new(paired_battery(true, None)));
+        let spec = widget.panel();
+        assert_eq!(section_items(&spec, "Output")[0].1.battery, None);
     }
 
     #[test]

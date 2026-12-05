@@ -143,6 +143,8 @@ pub struct Device {
     pub card_port: Option<i32>,
     /// Route priority; a panel sorts on it so Speakers outranks HDMI 3.
     pub priority: i32,
+    /// `api.bluez5.address` — the key that finds a Bluetooth device's battery.
+    pub bluetooth_address: Option<String>,
 }
 
 /// One application playing or recording.
@@ -177,6 +179,7 @@ impl Device {
             card: props.get_u32("device.id"),
             card_port: props.get_i32("card.profile.device"),
             priority: props.get_i32("priority.session").unwrap_or(0),
+            bluetooth_address: props.get("api.bluez5.address").map(ToOwned::to_owned),
         }
     }
 
