@@ -94,6 +94,7 @@ impl VolumeWidget {
     fn panel(&mut self) -> PopupSpec {
         let audio = self.audio.for_panel();
         let phones = self.phones.for_panel();
+        let bluetooth = self.bluetooth.for_panel();
         let mut panel = PanelBuilder::new();
         panel.row(Header::new("Sound").row());
 
@@ -102,7 +103,7 @@ impl VolumeWidget {
         level_row(&mut panel, output_rune, output.map(|d| (d.id, d.volume)));
         if !audio.outputs.is_empty() {
             section(&mut panel, "Output");
-            device_rows(&mut panel, &audio.outputs, &self.bluetooth.paired, Target::Output);
+            device_rows(&mut panel, &audio.outputs, &bluetooth.paired, Target::Output);
         }
 
         application_rows(&mut panel, audio.playing());
@@ -213,7 +214,7 @@ impl BarWidget for VolumeWidget {
     }
 
     fn panel_stale(&self) -> bool {
-        self.audio.panel_stale() || self.phones.panel_stale()
+        self.audio.panel_stale() || self.phones.panel_stale() || self.bluetooth.panel_stale()
     }
 
     fn tick_animation(&mut self, dt: f32) -> bool {
