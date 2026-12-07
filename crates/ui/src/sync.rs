@@ -45,7 +45,9 @@ fn services_changed(cx: &mut Cx, bar: Bar) {
         .state
         .update(cx, |state| state.widgets.sync(&state.services));
     bar.touch(cx, changed);
-    animate(cx, bar, changed);
+    if changed != 0 {
+        animate(cx, bar, changed);
+    }
     bar.restate_stale_panel(cx);
     island::alert::raise(cx, bar);
     // Caffeine's inhibitor is a Wayland object on the bar's own surface, so

@@ -79,6 +79,7 @@ pub struct FrameClock {
     /// Widgets whose springs are in flight.
     pub active: WidgetMask,
     pub scheduled: bool,
+    /// The time of the last frame, while frames keep coming.
     pub last: Option<Duration>,
 }
 
