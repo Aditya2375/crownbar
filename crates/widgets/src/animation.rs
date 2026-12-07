@@ -1,6 +1,6 @@
 //! Spring-driven scalar interpolation. A damped harmonic oscillator per value,
-//! integrated with fixed sub-steps so the integrator stays stable independent
-//! of the frame rate the compositor wakes us at.
+//! solved in closed form by crownui's motion, so a step of any length — a
+//! dropped frame, a stall — lands where the spring would really be.
 //!
 //! Each animated value carries its own position + velocity, a target, and the
 //! [`SpringProfile`] that decides how it gets there. Step the value with
@@ -10,10 +10,10 @@
 //! The same profiles drive the transitions crownui runs on its render thread
 //! (a pill's hover wash, rows cross-fading), through [`SpringProfile::curve`].
 
-/// Fixed integrator sub-step.
-const SUBSTEP: f32 = 1.0 / 240.0;
-/// Largest dt the integrator will accept in one tick.
-const MAX_DT: f32 = 1.0 / 30.0;
+use std::time::Duration;
+
+use crownui::ext::Animation;
+
 /// Settle thresholds.
 const EPSILON_POS: f32 = 0.0005;
 const EPSILON_VEL: f32 = 0.01;
@@ -96,17 +96,24 @@ impl Spring {
         self.velocity = velocity;
     }
 
-    /// Integrate the spring forward by `dt` seconds (clamped to MAX_DT).
+    /// Move the spring `dt` seconds along its trajectory, however long that
+    /// is. A spring that settles on the way lands on its target exactly.
     pub fn step(&mut self, dt: f32) {
-        let mut remaining = dt.min(MAX_DT);
-        while remaining > 0.0 {
-            let h = remaining.min(SUBSTEP);
-            let accel = -self.profile.stiffness * (self.position - self.target)
-                - self.profile.damping * self.velocity;
-            self.velocity += accel * h;
-            self.position += self.velocity * h;
-            remaining -= h;
+        if !dt.is_finite() {
+            self.snap_to_target();
+            return;
         }
+        let elapsed = Duration::try_from_secs_f32(dt.max(0.0)).unwrap_or(Duration::MAX);
+        let sample = Animation::new(
+            self.position,
+            self.target,
+            self.velocity,
+            Duration::ZERO,
+            self.profile.curve().into(),
+        )
+        .sample(elapsed);
+        self.position = sample.value;
+        self.velocity = sample.velocity;
     }
 
     pub fn at_rest(&self) -> bool {
@@ -123,5 +130,48 @@ impl Spring {
     pub fn snap_to_target(&mut self) {
         self.position = self.target;
         self.velocity = 0.0;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn thrown() -> Spring {
+        let mut spring = Spring::new(0.0);
+        spring.set_target(1.0);
+        spring.nudge(3.0);
+        spring
+    }
+
+    #[test]
+    fn one_long_step_lands_where_many_short_ones_do() {
+        let mut long = thrown();
+        long.step(0.1);
+        let mut short = thrown();
+        for _ in 0..10 {
+            short.step(0.01);
+        }
+        assert!((long.position - short.position).abs() < 1e-4);
+        assert!((long.velocity - short.velocity).abs() < 1e-3);
+    }
+
+    #[test]
+    fn a_dropped_frame_keeps_the_trajectory() {
+        let mut stalled = thrown();
+        stalled.step(0.08);
+        let mut smooth = thrown();
+        for _ in 0..5 {
+            smooth.step(0.016);
+        }
+        assert!((stalled.position - smooth.position).abs() < 1e-4);
+    }
+
+    #[test]
+    fn a_stall_settles_exactly_on_the_target() {
+        let mut spring = thrown();
+        spring.step(10.0);
+        assert_eq!((spring.position, spring.velocity), (1.0, 0.0));
+        assert!(spring.at_rest());
     }
 }
