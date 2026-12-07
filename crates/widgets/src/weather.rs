@@ -110,14 +110,9 @@ impl BarWidget for WeatherWidget {
         dirty
     }
 
-    fn popup(&mut self, services: &Services) -> Option<PopupSpec> {
+    fn popup(&mut self, _services: &Services) -> Option<PopupSpec> {
         let state = self.weather.for_panel();
         let current = state.current?;
-        // A panel that is being looked at is worth a faster refresh than one
-        // nobody has open.
-        services
-            .weather
-            .send(WeatherCommand::Interest(Interest::Panel));
 
         let mut panel = PanelBuilder::new();
         panel.action(
@@ -183,6 +178,12 @@ impl BarWidget for WeatherWidget {
             services.weather.send(WeatherCommand::Refresh);
         }
         AfterAction::Stay
+    }
+
+    fn popup_opened(&mut self, services: &Services) {
+        services
+            .weather
+            .send(WeatherCommand::Interest(Interest::Panel));
     }
 
     fn popup_closed(&mut self, services: &Services) {

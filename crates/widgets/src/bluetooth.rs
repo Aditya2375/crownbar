@@ -71,12 +71,7 @@ impl BarWidget for BluetoothWidget {
             .set_target(if self.bluetooth.radio.on() { 1.0 } else { 0.0 })
     }
 
-    fn popup(&mut self, services: &Services) -> Option<PopupSpec> {
-        // Discovery costs radio time, so it runs only while this panel is up.
-        services
-            .bluetooth
-            .send(BluetoothCommand::Interest(Interest::Panel));
-
+    fn popup(&mut self, _services: &Services) -> Option<PopupSpec> {
         let state = self.bluetooth.for_panel();
         let mut panel = PanelBuilder::new();
         let header = Header::new("Bluetooth").toggle(state.radio.on());
@@ -200,6 +195,12 @@ impl BarWidget for BluetoothWidget {
             }
             PopupAction::Slide { .. } => AfterAction::Stay,
         }
+    }
+
+    fn popup_opened(&mut self, services: &Services) {
+        services
+            .bluetooth
+            .send(BluetoothCommand::Interest(Interest::Panel));
     }
 
     fn popup_closed(&mut self, services: &Services) {

@@ -30,6 +30,10 @@ use crownbar_integrations::{
 
 /// One scanning sweep, in seconds.
 const SWEEP_SECS: f32 = 1.4;
+/// How long the sweep runs after the link becomes disconnected, in seconds.
+const IDLE_BURST_SECS: f32 = 3.0;
+/// Below this the sweep arcs are not visible.
+const SWEEP_VISIBLE: f32 = 0.01;
 /// The heading over the phones the joined network's password can be sent to.
 const SHARE_SECTION: &str = "Share Wi-Fi Password";
 pub struct WifiWidget {
@@ -40,6 +44,8 @@ pub struct WifiWidget {
     searching: Spring,
     wired: Spring,
     phase: f32,
+    idle_burst_secs: f32,
+    was_disconnected: bool,
     targets: Vec<Option<Target>>,
 }
 
@@ -79,6 +85,8 @@ impl WifiWidget {
             searching: Spring::new(0.0),
             wired: Spring::new(0.0),
             phase: 0.0,
+            idle_burst_secs: 0.0,
+            was_disconnected: false,
             targets: Vec::new(),
         }
     }
@@ -96,26 +104,70 @@ impl WifiWidget {
         self.network.uplink == Uplink::Ethernet
     }
 
-    /// Anything short of a carrier reads as searching — that covers scanning,
-    /// associating and DHCP alike. A cable outranks all of it: the radio's
-    /// pose rests while the port is drawn, so it never sweeps unseen.
+    fn radio_down(&self) -> bool {
+        matches!(
+            self.network.radio,
+            Radio::Off | Radio::HardBlocked | Radio::Absent
+        )
+    }
+
+    /// The radio is drawn and has no carrier, with no cable to draw instead.
+    fn disconnected(&self) -> bool {
+        !self.on_cable() && self.network.radio.on() && self.network.connected.is_none()
+    }
+
+    /// Real work the user can see: a scan or a join that is in flight.
+    fn busy(&self) -> bool {
+        self.network.scanning || self.network.pending.is_some()
+    }
+
+    /// Scanning, a pending join, or the short burst after a disconnect reads
+    /// as searching. A carrier or a cable outranks all of it: the radio's
+    /// pose rests while the port is drawn, so it never sweeps unseen. The
+    /// burst starts only when the link becomes disconnected, so a snapshot
+    /// that changes a metric alone does not restart it.
     fn retarget(&mut self) -> bool {
+        let disconnected = self.disconnected();
+        if disconnected && !self.was_disconnected {
+            self.idle_burst_secs = IDLE_BURST_SECS;
+        } else if !disconnected {
+            self.idle_burst_secs = 0.0;
+        }
+        self.was_disconnected = disconnected;
+
         let joined = self
             .network
             .connected
             .as_ref()
             .map(|joined| joined.strength);
-        let (strength, off, searching) = match (self.on_cable(), self.network.radio, joined) {
+        let (strength, off, searching) = match (self.on_cable(), self.radio_down(), joined) {
             (true, _, strength) => (strength.unwrap_or(0.0), 0.0, 0.0),
-            (_, Radio::Off | Radio::HardBlocked | Radio::Absent, _) => (0.0, 1.0, 0.0),
+            (_, true, _) => (0.0, 1.0, 0.0),
             (_, _, Some(strength)) => (strength, 0.0, 0.0),
-            (_, _, None) => (0.0, 0.0, 1.0),
+            (_, _, None) if disconnected && (self.busy() || self.idle_burst_secs > 0.0) => {
+                (0.0, 0.0, 1.0)
+            }
+            (_, _, None) => (0.0, 0.0, 0.0),
         };
         let wired = if self.on_cable() { 1.0 } else { 0.0 };
         self.strength.set_target(strength)
             | self.off.set_target(off)
             | self.searching.set_target(searching)
             | self.wired.set_target(wired)
+    }
+
+    fn step_pose(&mut self, dt: f32) -> bool {
+        if self.searching.position > SWEEP_VISIBLE || self.searching.target > 0.0 {
+            self.phase = (self.phase + dt / SWEEP_SECS).fract();
+        }
+        let mut moving = self.searching.target > 0.0;
+        for spring in self.springs() {
+            if !spring.at_rest() {
+                spring.step(dt);
+            }
+            moving |= !spring.at_rest();
+        }
+        moving
     }
 
     /// The cable, when one is up or the kernel routes through one.
@@ -285,11 +337,7 @@ impl BarWidget for WifiWidget {
         self.retarget()
     }
 
-    fn popup(&mut self, services: &Services) -> Option<PopupSpec> {
-        // Scanning costs radio time, so it runs only while the panel is up.
-        services
-            .network
-            .send(NetworkCommand::Interest(Interest::Panel));
+    fn popup(&mut self, _services: &Services) -> Option<PopupSpec> {
         Some(self.panel())
     }
 
@@ -358,6 +406,12 @@ impl BarWidget for WifiWidget {
         }
     }
 
+    fn popup_opened(&mut self, services: &Services) {
+        services
+            .network
+            .send(NetworkCommand::Interest(Interest::Panel));
+    }
+
     fn popup_closed(&mut self, services: &Services) {
         services
             .network
@@ -369,21 +423,15 @@ impl BarWidget for WifiWidget {
     }
 
     fn tick_animation(&mut self, dt: f32) -> bool {
-        // The sweep runs whenever the searching spring is off its rest, so the
-        // animation fades in and out with the state rather than snapping.
-        let sweeping = self.searching.position > 0.01;
-        if sweeping {
-            self.phase = (self.phase + dt / SWEEP_SECS).fract();
+        let dt = if dt.is_finite() { dt.max(0.0) } else { 0.0 };
+        let burst_left = self.idle_burst_secs;
+        self.idle_burst_secs = (burst_left - dt).max(0.0);
+        if burst_left > 0.0 && dt >= burst_left && !self.busy() {
+            self.step_pose(burst_left);
+            self.searching.set_target(0.0);
+            return self.step_pose(dt - burst_left);
         }
-        let mut alive = sweeping;
-        for spring in self.springs() {
-            if spring.at_rest() {
-                continue;
-            }
-            spring.step(dt);
-            alive |= !spring.at_rest();
-        }
-        alive
+        self.step_pose(dt)
     }
 }
 
@@ -456,6 +504,113 @@ mod tests {
             hotspot: Some(on),
             ..device
         }
+    }
+
+    fn apply(widget: &mut WifiWidget, state: NetworkState) -> bool {
+        widget.network.replace(Arc::new(state));
+        widget.retarget()
+    }
+
+    fn radio_on() -> NetworkState {
+        let mut state = NetworkState::default();
+        state.radio = Radio::On;
+        state
+    }
+
+    fn run(widget: &mut WifiWidget, secs: f32) {
+        for _ in 0..(secs * 60.0) as usize {
+            widget.tick_animation(1.0 / 60.0);
+        }
+    }
+
+    #[test]
+    fn initial_disconnect_sweeps_then_settles_to_static() {
+        let mut widget = WifiWidget::new();
+        assert!(apply(&mut widget, radio_on()));
+        run(&mut widget, 1.0);
+        assert!(widget.searching.position > 0.9);
+        run(&mut widget, IDLE_BURST_SECS + 2.0);
+        assert!(!widget.tick_animation(1.0 / 60.0));
+        assert_eq!(widget.searching.position, 0.0);
+    }
+
+    #[test]
+    fn metric_only_snapshots_do_not_restart_the_burst() {
+        let mut widget = WifiWidget::new();
+        apply(&mut widget, radio_on());
+        run(&mut widget, IDLE_BURST_SECS + 2.0);
+        let mut updated = radio_on();
+        updated.wired = Some(crownbar_integrations::network::Wired {
+            speed_mbps: Some(100),
+        });
+        assert!(!apply(&mut widget, updated));
+        assert_eq!(widget.idle_burst_secs, 0.0);
+        assert_eq!(widget.searching.target, 0.0);
+    }
+
+    #[test]
+    fn becoming_newly_disconnected_starts_a_burst() {
+        let mut widget = WifiWidget::new();
+        let mut connected = radio_on();
+        connected.connected = Some(crownbar_integrations::network::Joined {
+            ssid: "home".into(),
+            strength: 0.8,
+            secured: true,
+            weak: false,
+            ip4: None,
+        });
+        apply(&mut widget, connected);
+        assert_eq!(widget.searching.target, 0.0);
+        assert!(apply(&mut widget, radio_on()));
+        assert_eq!(widget.searching.target, 1.0);
+    }
+
+    #[test]
+    fn scanning_and_pending_sweep_until_they_end() {
+        let mut widget = WifiWidget::new();
+        apply(&mut widget, radio_on());
+        run(&mut widget, IDLE_BURST_SECS + 2.0);
+        let mut scanning = radio_on();
+        scanning.scanning = true;
+        let mut connecting = radio_on();
+        connecting.pending = Some("home".into());
+        for active in [scanning, connecting] {
+            assert!(apply(&mut widget, active));
+            run(&mut widget, IDLE_BURST_SECS + 2.0);
+            assert!(widget.tick_animation(1.0 / 60.0));
+            assert!(apply(&mut widget, radio_on()));
+            run(&mut widget, 2.0);
+            assert_eq!(widget.searching.position, 0.0);
+        }
+    }
+
+    #[test]
+    fn a_long_gap_ends_the_burst_and_wraps_the_phase() {
+        let mut widget = WifiWidget::new();
+        apply(&mut widget, radio_on());
+        widget.tick_animation(3600.5);
+        assert_eq!(widget.idle_burst_secs, 0.0);
+        assert!((0.0..1.0).contains(&widget.phase));
+        run(&mut widget, 2.0);
+        assert_eq!(widget.searching.position, 0.0);
+    }
+
+    #[test]
+    fn a_cable_or_a_radio_off_never_sweeps() {
+        let mut widget = WifiWidget::new();
+        let mut on_cable = radio_on();
+        on_cable.uplink = Uplink::Ethernet;
+        on_cable.scanning = true;
+        apply(&mut widget, on_cable);
+        assert_eq!(widget.searching.target, 0.0);
+        assert_eq!(widget.wired.target, 1.0);
+        let mut radio_off = radio_on();
+        radio_off.radio = Radio::Off;
+        radio_off.scanning = true;
+        apply(&mut widget, radio_off);
+        assert_eq!(widget.searching.target, 0.0);
+        assert_eq!(widget.off.target, 1.0);
+        assert_eq!(widget.wired.target, 0.0);
     }
 
     #[test]
