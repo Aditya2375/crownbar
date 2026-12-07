@@ -17,7 +17,12 @@ use crownplugin_proto::{Node, Tree, island::Region};
 use crownplugin_render::render;
 use crownui::prelude::{AnyView, Cx, Size, Styled, View, component, hstack, vstack};
 
-use crate::{pill::nothing, probe::size_probe, state::Bar, util::theme::provide_derived_theme};
+use crate::{
+    pill::nothing,
+    probe::size_probe,
+    state::Bar,
+    util::{signal::set_if_changed, theme::provide_derived_theme},
+};
 use crownbar_integrations::live::{Activity, Presentation};
 use crownbar_widgets::IslandFace;
 
@@ -97,7 +102,7 @@ pub(crate) fn panel(bar: Bar, face: IslandFace) -> AnyView {
         let measured = bar.popup.measured;
         cx.effect(move |runtime| {
             let height = size.get(runtime).height;
-            measured.set(runtime, height);
+            set_if_changed(runtime, measured, height);
         });
         vstack((
             size_probe(size).absolute().inset(0.0),

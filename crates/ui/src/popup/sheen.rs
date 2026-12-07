@@ -4,7 +4,7 @@
 
 use crownui::{
     ext::{Brush, DrawList, GradientStop, Paint},
-    prelude::{Color, CornerRadii, Point, Rect, Size, Styled, View, canvas},
+    prelude::{Color, CornerRadii, Memo, Point, Rect, Size, Styled, View, canvas},
 };
 
 use crate::{state::Bar, theme::Glass};
@@ -14,12 +14,11 @@ const GLOSS_DEPTH: f32 = 56.0;
 /// Strength of the bottom glow against the top gloss.
 const UNDERGLOW: f32 = 0.6;
 
-pub fn sheen(bar: Bar, rim: f32) -> impl View {
+pub fn sheen(bar: Bar, rim: f32, radius: Memo<f32>) -> impl View {
     canvas(move |runtime, size, list| {
         let material = bar.popup.material.get(runtime);
         let (glass, _) = bar.palette.get(runtime).panel(material);
-        let radius = bar.popup.frame.with(runtime, |frame| frame.radius as f32);
-        paint(list, size, &glass, radius, rim);
+        paint(list, size, &glass, radius.get(runtime), rim);
     })
     .absolute()
     .inset(0.0)

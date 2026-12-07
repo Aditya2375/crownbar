@@ -17,6 +17,7 @@ use crate::{
     probe::size_probe,
     state::Bar,
     theme::{Ink, Palette},
+    util::signal::set_if_changed,
 };
 use crownbar_integrations::plugins::PluginsCommand;
 use crownbar_widgets::Surface;
@@ -109,7 +110,7 @@ pub fn panel(cx: &mut Cx, bar: Bar, surface: &Surface) -> AnyView {
     let measured = bar.popup.measured;
     cx.effect(move |runtime| {
         let height = size.get(runtime).height;
-        measured.set(runtime, height);
+        set_if_changed(runtime, measured, height);
     });
     vstack((size_probe(size).absolute().inset(0.0), content))
         .w_full()

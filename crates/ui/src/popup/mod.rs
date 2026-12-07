@@ -18,7 +18,9 @@ use crownbar_config::BarPosition;
 use crownui::prelude::{Cx, LayerExtent, Runtime, Size};
 use kurbo::{Rect, Vec2};
 
-use crate::{frames::animate, icons::ICON_BOX, state::Bar, theme::PILL_PAD_X};
+use crate::{
+    frames::animate, icons::ICON_BOX, state::Bar, theme::PILL_PAD_X, util::signal::set_if_changed,
+};
 use crownbar_widgets::{AfterAction, PopupAction, bit};
 use motion::{Opening, PanelMotion};
 
@@ -84,10 +86,11 @@ fn open(cx: &mut Cx, bar: Bar, idx: usize, pill: Rect) {
         popup.motion.update(cx, |motion| motion.open(replacing));
     }
     if !present {
-        let birth = popup
-            .motion
-            .with(cx, |motion| motion.frame(pill, opening(bar)));
-        popup.frame.set(cx, birth);
+        let birth = popup.motion.update(cx, |motion| {
+            motion.place(pill);
+            motion.frame(opening(bar))
+        });
+        set_if_changed(cx, popup.frame, birth);
         popup.shown.set(cx, Some(idx));
     }
     popup.present.set(cx, true);
@@ -126,20 +129,21 @@ pub fn dismiss(cx: &mut Cx, bar: Bar) {
     popup
         .motion
         .update(cx, |motion| *motion = PanelMotion::new());
-    shrink_unless_pointed_at(cx, bar);
+    shrink_to_strip(cx, bar);
 }
 
-/// The pointer came onto the surface, which with no panel up is the strip: the
-/// surface grows to the whole output now, so the buffers a panel needs are
-/// built before the click that opens it rather than in its first frame.
+/// The pointer came onto the surface, which with no panel up is the strip.
+/// A pointer that only passes over the bar, or presses without opening a
+/// panel, leaves the surface the size of the strip: a resize to the whole
+/// output and back costs a full redraw each way. Only [`open`] grows it. The
+/// pointer is still tracked, for the alert policy.
 pub fn pointer_entered_bar(cx: &mut Cx, bar: Bar) {
-    bar.popup.pointer_on_bar.set(cx, true);
-    grow_to_output(cx);
+    set_if_changed(cx, bar.popup.pointer_on_bar, true);
 }
 
 /// The pointer left the surface: with no panel up, it goes back to the strip.
 pub fn pointer_left_bar(cx: &mut Cx, bar: Bar) {
-    bar.popup.pointer_on_bar.set(cx, false);
+    set_if_changed(cx, bar.popup.pointer_on_bar, false);
     if !bar.popup.present.with_untracked(cx, |present| *present) {
         shrink_to_strip(cx, bar);
     }
@@ -156,21 +160,20 @@ fn shrink_to_strip(cx: &mut Cx, bar: Bar) {
     cx.set_layer_height(LayerExtent::Fixed(reach));
 }
 
-fn shrink_unless_pointed_at(cx: &mut Cx, bar: Bar) {
-    if !bar
-        .popup
-        .pointer_on_bar
-        .with_untracked(cx, |on_bar| *on_bar)
-    {
-        shrink_to_strip(cx, bar);
-    }
-}
-
 /// Whether the surface has grown past the strip, so a panel has somewhere to
 /// be drawn. Its springs wait for that: a bar on the bottom edge moves down
 /// the surface as it grows, and a spring already under way would chase it.
 fn has_room(runtime: &mut Runtime, bar: Bar, surface: Size) -> bool {
     surface.height > bar.config.with_untracked(runtime, |config| config.reach()) as f32
+}
+
+/// Whether a panel is up, has rows with a height and has room to be drawn.
+fn ready(runtime: &mut Runtime, bar: Bar) -> bool {
+    let popup = bar.popup;
+    let surface = bar.surface.with_untracked(runtime, |size| *size);
+    popup.present.with_untracked(runtime, |present| *present)
+        && popup.height.with_untracked(runtime, |height| *height > 0.0)
+        && has_room(runtime, bar, surface)
 }
 
 /// `rect`, in surface px, measured from the screen edge the bar sits on. A bar
@@ -228,7 +231,7 @@ pub fn dispatch(cx: &mut Cx, bar: Bar, action: PopupAction) {
 /// The once-a-second tick, which is when the shown panel kicks off a fresh
 /// reading.
 pub fn poll(cx: &mut Cx, bar: Bar) {
-    let Some(idx) = bar.popup.shown.with_untracked(cx, |shown| *shown) else {
+    let Some(idx) = bar.popup.owner.with_untracked(cx, |owner| *owner) else {
         return;
     };
     let (changed, busy) = bar.state.update(cx, |state| {
@@ -259,10 +262,23 @@ pub fn step(cx: &mut Cx, bar: Bar, dt: f32) -> bool {
     if owner.is_some() && popup.shown.with_untracked(cx, |shown| *shown != owner) {
         popup.shown.set(cx, owner);
     }
+    if owner.is_none() && popup.motion.with(cx, PanelMotion::invisible) {
+        take_down(cx, bar);
+        return false;
+    }
     let surface = bar.surface.with_untracked(cx, |size| *size);
     let height = popup.height.with_untracked(cx, |height| f64::from(*height));
+    // Nothing to draw yet: the panel's host wakes the clock once its rows
+    // have a height and the surface has grown. A panel that is closing has
+    // nothing to close with, so it goes at once.
     if height <= 0.0 || !has_room(cx, bar, surface) {
-        return true;
+        if owner.is_none() {
+            popup
+                .motion
+                .update(cx, |motion| *motion = PanelMotion::new());
+            take_down(cx, bar);
+        }
+        return false;
     }
     let anchor_x = popup
         .anchor_x
@@ -281,16 +297,14 @@ pub fn step(cx: &mut Cx, bar: Bar, dt: f32) -> bool {
     let opening = opening(bar);
     let target = target_bounds(anchor_x, top, height, f64::from(surface.width));
     let (moving, frame, gone) = popup.motion.update(cx, |motion| {
-        motion.reshape(target);
+        motion.aim(pill, target);
         let moving = motion.step(dt);
-        (moving, motion.frame(pill, opening), motion.invisible())
+        (moving, motion.frame(opening), motion.invisible())
     });
-    popup.frame.set(cx, frame);
+    set_if_changed(cx, popup.frame, frame);
 
     if owner.is_none() && gone {
-        popup.shown.set(cx, None);
-        popup.present.set(cx, false);
-        shrink_unless_pointed_at(cx, bar);
+        take_down(cx, bar);
         return false;
     }
     let polling = owner.is_some_and(|idx| {
@@ -308,6 +322,14 @@ pub fn step(cx: &mut Cx, bar: Bar, dt: f32) -> bool {
         busy
     });
     moving || polling
+}
+
+/// The panel has gone back behind its pill, or never got to show: nothing of
+/// it is left on screen.
+fn take_down(cx: &mut Cx, bar: Bar) {
+    bar.popup.shown.set(cx, None);
+    bar.popup.present.set(cx, false);
+    shrink_to_strip(cx, bar);
 }
 
 /// The shape [`SOURCE_WIDTH`] wide, centred on `pill`, that the panel grows

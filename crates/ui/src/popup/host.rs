@@ -15,13 +15,14 @@ use crownui::{
     ext::{Modifier, StyleProp},
     kit::INTER_FAMILY,
     prelude::{
-        Listeners, Material, MaterialBlur, Runtime, Styled, TRANSPARENT, Vector, View, bind,
-        component, for_each, keyed, show, vstack, zstack,
+        Listeners, Material, MaterialBlur, PointerEvents, Runtime, Styled, TRANSPARENT, Vector,
+        View, bind, component, for_each, keyed, show, vstack, zstack,
     },
 };
 
-use super::{PANEL_WIDTH, close, motion::Frame, rows, sheen::sheen};
+use super::{PANEL_WIDTH, close, motion::Frame, ready, rows, sheen::sheen};
 use crate::{
+    frames::animate,
     pill::nothing,
     state::Bar,
     theme,
@@ -44,7 +45,7 @@ const SLIDE: f32 = PANEL_WIDTH / 3.0;
 pub fn panel_host(bar: Bar) -> impl View {
     let present = bar.popup.present;
     let open = move || {
-        zstack((backdrop(bar), body(bar)))
+        zstack((wakeup(bar), backdrop(bar), body(bar)))
             .absolute()
             .inset(0.0)
             .pointer_events_none()
@@ -55,14 +56,52 @@ pub fn panel_host(bar: Bar) -> impl View {
         .pointer_events_none()
 }
 
+/// An invisible view that is built again for each distinct pair of panel height
+/// and surface size. Its build wakes the frame clock when the panel has both a
+/// height and room, which is what a panel that waited for them needs.
+fn wakeup(bar: Bar) -> impl View {
+    keyed(
+        move |runtime| {
+            let height = bar.popup.height.get(runtime);
+            let surface = bar.surface.get(runtime);
+            (
+                height.to_bits(),
+                surface.width.to_bits(),
+                surface.height.to_bits(),
+            )
+        },
+        move |cx, _| {
+            if ready(cx, bar) {
+                animate(cx, bar, 0);
+            }
+            nothing()
+        },
+    )
+    .display_none()
+}
+
 /// While a panel is up the whole area takes the pointer, so a click outside
 /// the panel is a dismissal rather than a click through to what is behind.
 fn backdrop(bar: Bar) -> impl View {
     vstack(())
         .absolute()
         .inset(0.0)
-        .pointer_events_auto()
+        .modifier(panel_input(bar))
         .on_click(move |cx, _| close(cx, bar))
+}
+
+fn panel_input(bar: Bar) -> Modifier {
+    Modifier::Bound(Box::new(move |runtime| {
+        pointer_events(bar.popup.owner.get(runtime).is_some())
+    }))
+}
+
+fn pointer_events(active: bool) -> StyleProp {
+    StyleProp::PointerEvents(if active {
+        PointerEvents::Auto
+    } else {
+        PointerEvents::None
+    })
 }
 
 fn body(bar: Bar) -> impl View {
@@ -81,13 +120,14 @@ fn body(bar: Bar) -> impl View {
         provide_derived_theme(cx, move |runtime| {
             bar.palette.get(runtime).panel(made_of.get(runtime)).1
         });
-        zstack((sheen(bar, RIM), rows_layer(bar)))
+        let radius = cx.memo(move |runtime| read(runtime, |frame| frame.radius));
+        zstack((sheen(bar, RIM, radius), rows_layer(bar)))
             .absolute()
             .left(bind(move |runtime| shape(runtime).x0 as f32))
             .top(bind(move |runtime| shape(runtime).y0 as f32))
             .w(bind(move |runtime| shape(runtime).width() as f32))
             .h(bind(move |runtime| shape(runtime).height() as f32))
-            .rounded(bind(move |runtime| read(runtime, |frame| frame.radius)))
+            .rounded(bind(move |runtime| radius.get(runtime)))
             .overflow_hidden()
             .modifier(Modifier::Bound(Box::new(move |runtime| {
                 StyleProp::Origin(Vector::new(read(runtime, |frame| frame.vanishing_x), 0.5))
@@ -109,21 +149,19 @@ fn body(bar: Bar) -> impl View {
             .opacity(bind(move |runtime| {
                 frame.with(runtime, |frame| frame.alpha)
             }))
-            .material(bind(move |runtime| {
-                if blurred.get(runtime) {
-                    material(frame.with(runtime, |frame| frame.glass))
+            .modifier(Modifier::Bound(Box::new(move |runtime| {
+                StyleProp::Material(if blurred.get(runtime) {
+                    frame.with(runtime, |frame| material(frame.glass, frame.alpha))
                 } else {
-                    Material::default()
-                }
-            }))
-            .pointer_events_auto()
+                    None
+                })
+            })))
+            .modifier(panel_input(bar))
     })
 }
 
-/// The shown panel's rows, stretched from the body's corner onto the shape as
-/// it lands. The stretch and the fade move one drawn image of the rows, so the
-/// text is not drawn again at each new scale and the rows need one layer. A change of panel slides the next rows in from the side the
-/// panel is travelling toward while the last ones slide out the other way.
+/// Fits the rows for the target size and scales them from the body's corner.
+/// A panel switch slides the next rows in as the preceding rows slide out.
 fn rows_layer(bar: Bar) -> impl View {
     let popup = bar.popup;
     let frame = popup.frame;
@@ -133,10 +171,13 @@ fn rows_layer(bar: Bar) -> impl View {
             let arrival = Vector::new(popup.slide.with_untracked(cx, |slide| *slide) * SLIDE, 0.0);
             let rows = cx.signal(Vec::new());
             let declared = cx.signal((0.0, false));
-            bar.popup.measured.set(cx, 0.0);
+            set_if_changed(cx, bar.popup.measured, 0.0);
             if let Some(index) = shown {
                 cx.effect(move |runtime| {
                     bar.popup.content.get(runtime);
+                    if popup.owner.get(runtime) != Some(index) {
+                        return;
+                    }
                     let spec = bar
                         .state
                         .update(runtime, |state| state.widgets.popup(index, &state.services))
@@ -156,7 +197,7 @@ fn rows_layer(bar: Bar) -> impl View {
                         (true, true) => height + measured,
                         (true, false) => 0.0,
                     };
-                    bar.popup.height.set(runtime, height);
+                    set_if_changed(runtime, bar.popup.height, height);
                 });
             }
             vstack(
@@ -186,9 +227,11 @@ fn rows_layer(bar: Bar) -> impl View {
         },
     )
     .absolute()
-    .inset(0.0)
+    .top(0.0)
+    .left(0.0)
+    .w(PANEL_WIDTH)
+    .h(bind(move |runtime| popup.height.get(runtime)))
     .origin(0.0, 0.0)
-    .will_change_transform()
     .scale_x(bind(move |runtime| {
         frame.with(runtime, |frame| frame.scale().0 as f32)
     }))
@@ -196,6 +239,13 @@ fn rows_layer(bar: Bar) -> impl View {
         frame.with(runtime, |frame| frame.scale().1 as f32)
     }))
     .opacity(bind(move |runtime| frame.with(runtime, |frame| frame.rows)))
+    .modifier(Modifier::Bound(Box::new(move |runtime| {
+        let owner = popup.owner.get(runtime);
+        let active = owner.is_some()
+            && owner == popup.shown.get(runtime)
+            && frame.with(runtime, |frame| frame.rows == 1.0);
+        pointer_events(active)
+    })))
 }
 
 /// What the compositor renders under the panel. The blur comes up with the
@@ -205,16 +255,20 @@ fn rows_layer(bar: Bar) -> impl View {
 ///
 /// The blur takes its corners from the body's own shape. A corner radius here
 /// would round the whole layer surface — the bar included — so there is none.
-fn material(glass: f32) -> Material {
+///
+/// The blur also follows the body's opacity, so it never shows behind a body
+/// that has faded out. At a radius of zero there is no material at all.
+fn material(glass: f32, alpha: f32) -> Option<Material> {
     let strength = glass.clamp(0.0, 1.0);
-    Material {
+    let radius = BLUR_RADIUS * strength * strength * alpha.clamp(0.0, 1.0);
+    (radius > 0.0).then_some(Material {
         corner_radius: 0.0,
         border_width: RIM,
         blur: Some(MaterialBlur {
-            radius: BLUR_RADIUS * strength * strength,
+            radius,
             tint: TRANSPARENT,
             saturation: 1.0 + (BLUR_VIBRANCY - 1.0) * strength,
         }),
         shadow: None,
-    }
+    })
 }

@@ -5,6 +5,8 @@ use crownui::{
     prelude::{Cx, Signal, Size},
 };
 
+use crate::util::signal::set_if_changed;
+
 pub struct SizeProbeKind {
     target: Signal<Size>,
 }
@@ -17,7 +19,7 @@ impl Kind for SizeProbeKind {
         let target = self.target;
         cx.effect(move |runtime| {
             let size = observed.get(runtime);
-            target.set(runtime, size);
+            set_if_changed(runtime, target, size);
         });
     }
 }

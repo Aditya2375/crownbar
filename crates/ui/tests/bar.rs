@@ -70,11 +70,17 @@ fn the_clock_opens_its_panel_and_a_click_outside_puts_it_away() {
 
 #[test]
 fn a_second_click_on_the_pill_puts_its_panel_away() {
-    let (mut app, _) = bar();
+    let (mut app, height) = bar();
     app.click(role(Role::Button).name("clock"));
     app.settle();
     assert!(app.exists(role(Role::Group).name("Calendar")));
     app.click(role(Role::Button).name("clock"));
+    assert!(
+        input_region(&mut app)
+            .iter()
+            .all(|rect| rect.max_y() <= height),
+        "the closing panel still takes the pointer outside the bar"
+    );
     app.settle();
     assert!(!app.exists(role(Role::Group).name("Calendar")));
 }
@@ -166,6 +172,7 @@ fn the_first_panel_comes_out_of_its_pill_like_every_later_one() {
     app.pointer_down(SURFACE.0 - 20.0, SURFACE.1 - 20.0)
         .pointer_up(SURFACE.0 - 20.0, SURFACE.1 - 20.0);
     app.settle();
+    app.advance_ms(500);
     let second = opening_tilts(&mut app);
     assert!(
         first.iter().flatten().any(|pitch| *pitch > 10.0),
@@ -188,8 +195,12 @@ fn a_panel_at_rest_is_flat_and_sharp() {
     app.click(role(Role::Button).name("clock"));
     let moving = app.advance_ms(200).frame_snapshot();
     assert!(
-        !stretched(&moving).is_empty(),
-        "the rows do not stretch as an image while the panel grows: {moving}"
+        stretched(&moving).is_empty(),
+        "the rows are drawn live, not as a stretched image, while the panel grows: {moving}"
+    );
+    assert!(
+        moving.contains(" transform ["),
+        "the rows are scaled while the panel grows: {moving}"
     );
     app.settle();
     let frame = app.frame_snapshot();
@@ -210,28 +221,22 @@ fn requested_height(app: &mut TestApp) -> Option<crownui::prelude::LayerExtent> 
 }
 
 #[test]
-fn the_surface_is_ready_for_a_panel_while_the_pointer_is_on_the_bar() {
+fn the_surface_grows_only_when_a_panel_opens() {
     use crownui::prelude::LayerExtent;
     let (mut app, height) = bar();
     let pill = app.find(role(Role::Button).name("clock")).bounds.center();
     app.pointer_move(4.0, height / 2.0);
-    app.settle();
-    assert_eq!(requested_height(&mut app), Some(LayerExtent::Output));
-
     app.pointer_move(pill.x, pill.y);
-    app.settle();
-    assert_eq!(
-        requested_height(&mut app),
-        Some(LayerExtent::Output),
-        "moving onto a pill is still on the bar"
-    );
-
-    app.pointer_leave(pill.x, pill.y);
+    app.pointer_down(pill.x, pill.y);
     app.settle();
     assert!(
-        matches!(requested_height(&mut app), Some(LayerExtent::Fixed(_))),
-        "with no panel up the surface goes back to the strip"
+        !matches!(requested_height(&mut app), Some(LayerExtent::Output)),
+        "hovering and holding a button does not grow the surface"
     );
+
+    app.pointer_up(pill.x, pill.y);
+    app.settle();
+    assert_eq!(requested_height(&mut app), Some(LayerExtent::Output));
 }
 
 #[test]
@@ -249,4 +254,39 @@ fn a_panel_put_away_with_the_pointer_gone_gives_the_room_back() {
         requested_height(&mut app),
         Some(LayerExtent::Fixed(_))
     ));
+}
+
+#[test]
+fn a_popup_waits_for_resize_without_polling_and_can_be_cancelled() {
+    use crownui::prelude::{LayerExtent, Size};
+
+    let (mut app, strip_height) = bar_with(BarSettings {
+        left: vec!["clock".into()],
+        center: Vec::new(),
+        right: Vec::new(),
+        ..BarSettings::default()
+    });
+    app.inline().resize(Size::new(SURFACE.0, strip_height), 1.0);
+    app.settle();
+    app.click(role(Role::Button).name("clock"));
+    app.advance_ms(150);
+    assert_eq!(requested_height(&mut app), Some(LayerExtent::Output));
+    assert!(!app.ui().wants_animation_frame());
+
+    app.click(role(Role::Button).name("clock"));
+    app.settle();
+    assert!(!app.exists(role(Role::Group).name("Calendar")));
+    assert!(matches!(
+        requested_height(&mut app),
+        Some(LayerExtent::Fixed(_))
+    ));
+
+    app.click(role(Role::Button).name("clock"));
+    app.advance_ms(150);
+    assert!(!app.ui().wants_animation_frame());
+    app.inline().resize(Size::new(SURFACE.0, SURFACE.1), 1.0);
+    app.advance_ms(90);
+    assert!(!tilts(&app.frame_snapshot()).is_empty());
+    app.settle();
+    assert!(app.exists(role(Role::Group).name("Calendar")));
 }
