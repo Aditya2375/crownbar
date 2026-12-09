@@ -21,7 +21,7 @@ use crate::{
 use crownbar_integrations::{
     Services,
     audio::{AudioCommand, AudioState, Device, DeviceKind, MAX_LEVEL, NodeId, Stream, Volume},
-    bluetooth::{BluetoothState, BtDevice},
+    bluetooth::BluetoothState,
     crownlink::{self, DeviceId, Feature, PhoneDevice, PhoneState},
     link::{self, SettingsPane},
 };
@@ -103,7 +103,7 @@ impl VolumeWidget {
         level_row(&mut panel, output_rune, output.map(|d| (d.id, d.volume)));
         if !audio.outputs.is_empty() {
             section(&mut panel, "Output");
-            device_rows(&mut panel, &audio.outputs, &bluetooth.paired, Target::Output);
+            device_rows(&mut panel, &audio.outputs, &bluetooth, Target::Output);
         }
 
         application_rows(&mut panel, audio.playing());
@@ -115,7 +115,7 @@ impl VolumeWidget {
         if !audio.inputs.is_empty() {
             let input = audio.default_input().map(|d| (d.id, d.volume));
             level_row(&mut panel, Rune::Microphone, input);
-            device_rows(&mut panel, &audio.inputs, &self.bluetooth.paired, Target::Input);
+            device_rows(&mut panel, &audio.inputs, &bluetooth, Target::Input);
         }
         phone_mics.for_each(|device| phone_mic_row(&mut panel, device));
         // No level meter is possible — pipewire-native has no stream API —
@@ -261,30 +261,27 @@ fn level_row(panel: &mut PanelBuilder<Target>, icon: Rune, node: Option<(NodeId,
 fn device_rows(
     panel: &mut PanelBuilder<Target>,
     devices: &[Device],
-    paired: &[BtDevice],
+    bluetooth: &BluetoothState,
     target: impl Fn(NodeId) -> Target,
 ) {
     for device in devices {
         let mut item = Item::new(&device.description)
             .icon(Icon::Rune(rune_for(device.kind)))
             .selected(device.default);
-        // The same battery the Bluetooth panel shows, found by the node's bluez address.
-        if let Some(battery) = device
-            .bluetooth_address
-            .as_ref()
-            .and_then(|address| {
-                paired
-                    .iter()
-                    .find(|paired| paired.connected && paired.address.to_string() == *address)
-            })
-            .and_then(|paired| paired.battery)
-        {
+        if let Some(battery) = bluetooth_battery(device, bluetooth) {
             item = item
                 .detail(format!("{battery}%"))
-                .battery(battery as f32 / 100.0);
+                .battery(f32::from(battery) / 100.0);
         }
         panel.action(item.row(), target(device.id));
     }
+}
+
+/// The battery percentage of the connected Bluetooth device behind an audio device, the same
+/// value that the Bluetooth panel shows.
+fn bluetooth_battery(device: &Device, bluetooth: &BluetoothState) -> Option<u8> {
+    let paired = bluetooth.device(device.bluetooth_address?)?;
+    paired.connected.then_some(paired.battery).flatten()
 }
 
 /// A linked device's microphone, chosen while it streams here.
@@ -395,13 +392,13 @@ mod tests {
             card: None,
             card_port: None,
             priority: 0,
-            bluetooth_address: address.map(str::to_owned),
+            bluetooth_address: address.map(|address| address.parse().unwrap()),
         }
     }
 
     fn paired_battery(connected: bool, battery: Option<u8>) -> BluetoothState {
         BluetoothState {
-            paired: vec![BtDevice {
+            paired: vec![crownbar_integrations::bluetooth::BtDevice {
                 address: "AA:BB:CC:DD:EE:FF".parse().unwrap(),
                 name: "Earbuds".into(),
                 kind: crownbar_integrations::bluetooth::DeviceKind::Headset,
@@ -421,7 +418,9 @@ mod tests {
         let mut audio = AudioState::default();
         audio.outputs = vec![audio_device(Some("AA:BB:CC:DD:EE:FF"))];
         widget.audio.replace(Arc::new(audio));
-        widget.bluetooth.replace(Arc::new(paired_battery(true, Some(82))));
+        widget
+            .bluetooth
+            .replace(Arc::new(paired_battery(true, Some(82))));
         let spec = widget.panel();
         let output = section_items(&spec, "Output");
         assert_eq!(output.len(), 1);

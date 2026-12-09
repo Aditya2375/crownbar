@@ -1,5 +1,6 @@
 //! What an audio device is, in the bar's terms.
 
+use bluer::Address;
 use pipewire_native::properties::Properties;
 
 /// A PipeWire global, identified the way the server does. Not stable across a
@@ -143,8 +144,8 @@ pub struct Device {
     pub card_port: Option<i32>,
     /// Route priority; a panel sorts on it so Speakers outranks HDMI 3.
     pub priority: i32,
-    /// `api.bluez5.address` — the key that finds a Bluetooth device's battery.
-    pub bluetooth_address: Option<String>,
+    /// `api.bluez5.address`, which finds the Bluetooth device and its battery.
+    pub bluetooth_address: Option<Address>,
 }
 
 /// One application playing or recording.
@@ -179,7 +180,9 @@ impl Device {
             card: props.get_u32("device.id"),
             card_port: props.get_i32("card.profile.device"),
             priority: props.get_i32("priority.session").unwrap_or(0),
-            bluetooth_address: props.get("api.bluez5.address").map(ToOwned::to_owned),
+            bluetooth_address: props
+                .get("api.bluez5.address")
+                .and_then(|address| address.parse().ok()),
         }
     }
 
