@@ -89,6 +89,7 @@ fn output(id: u32, name: &str, description: &str, kind: AudioKind, default: bool
         card: None,
         card_port: None,
         priority: 0,
+        bluetooth_address: None,
     }
 }
 
