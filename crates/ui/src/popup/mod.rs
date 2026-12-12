@@ -21,6 +21,7 @@ use kurbo::{Rect, Vec2};
 use crate::{
     frames::animate, icons::ICON_BOX, state::Bar, theme::PILL_PAD_X, util::signal::set_if_changed,
 };
+use crownbar_integrations::notifications::NotificationsCommand;
 use crownbar_widgets::{AfterAction, PopupAction, bit};
 use motion::{Opening, PanelMotion};
 
@@ -50,6 +51,21 @@ pub fn toggle(cx: &mut Cx, bar: Bar, idx: usize, pill: Rect) {
 }
 
 fn open(cx: &mut Cx, bar: Bar, idx: usize, pill: Rect) {
+    // The notification centre is a layer-shell surface on `Layer::Overlay` and
+    // the bar is on `Layer::Top`, so a panel opened under it would be covered
+    // and unclickable. Only one of the two gets the space: ask the centre to go
+    // before the panel comes out.
+    let covered = bar.state.with(cx, |state| {
+        state.services.notifications.read().covers_panels()
+    });
+    if covered {
+        bar.state.update(cx, |state| {
+            state
+                .services
+                .notifications
+                .send(NotificationsCommand::CloseCenter);
+        });
+    }
     let anchor_x = pill.center().x as f32;
     let pill = source_shape(pill);
     let popup = bar.popup;

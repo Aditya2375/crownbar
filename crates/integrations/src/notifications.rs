@@ -33,8 +33,20 @@ pub struct NotificationsState {
 #[derive(Clone, Copy, Debug)]
 pub enum NotificationsCommand {
     ToggleCenter,
+    /// Put the centre away without toggling it, for when something else on
+    /// the bar needs the space it is covering.
+    CloseCenter,
     SetDoNotDisturb(bool),
     DismissAll,
+}
+
+impl NotificationsState {
+    /// Whether the centre is up and can be asked to step aside. A panel that
+    /// opened under it would be covered and unclickable: the centre is on
+    /// `Layer::Overlay` and the bar on `Layer::Top`, and Overlay always wins.
+    pub fn covers_panels(&self) -> bool {
+        self.availability.usable() && self.center_open
+    }
 }
 
 pub type Channel = crate::bus::Channel<NotificationsState, NotificationsCommand>;
@@ -133,6 +145,14 @@ async fn send(
                 )
                 .await
         }
+        NotificationsCommand::CloseCenter => {
+            client
+                .notify::<protocol::close_notification_center>(
+                    &protocol::close_notification_center {},
+                    Vec::new(),
+                )
+                .await
+        }
         NotificationsCommand::SetDoNotDisturb(enabled) => {
             client
                 .notify::<protocol::set_do_not_disturb>(
@@ -160,4 +180,27 @@ fn offline(publish: &Publisher<NotificationsState>) {
         state.do_not_disturb = false;
         changed
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_centre_that_is_up_and_answering_steps_aside() {
+        let mut state = NotificationsState::default();
+        assert!(
+            !state.covers_panels(),
+            "nothing to ask before the centre has answered"
+        );
+        state.availability = Availability::Ready;
+        assert!(!state.covers_panels(), "a closed centre is not in the way");
+        state.center_open = true;
+        assert!(state.covers_panels());
+        state.availability = Availability::Unavailable(Arc::from("crownotify is not running"));
+        assert!(
+            !state.covers_panels(),
+            "a centre that is not there cannot be asked"
+        );
+    }
 }

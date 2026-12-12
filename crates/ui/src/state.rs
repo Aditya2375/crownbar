@@ -26,6 +26,23 @@ pub struct BarState {
     pub services: Arc<Services>,
     /// The name of the output this bar is on.
     pub output: Option<Arc<str>>,
+    /// Whether the notification centre was up at the last service snapshot.
+    /// Kept so the bar can tell the centre coming up from it being up, and
+    /// take its own panel down only on the way in. Written by
+    /// [`BarState::centre_just_opened`] alone.
+    pub(crate) centre_open: bool,
+}
+
+impl BarState {
+    /// Whether the notification centre has just come up. The centre is on
+    /// `Layer::Overlay` and the bar on `Layer::Top`, so it covers whatever
+    /// panel is out; the panel goes away rather than sit there unclickable.
+    pub fn centre_just_opened(&mut self) -> bool {
+        let open = self.services.notifications.read().center_open;
+        let rose = open && !self.centre_open;
+        self.centre_open = open;
+        rose
+    }
 }
 
 /// Where each mounted pill is, so a panel can open out of it without a

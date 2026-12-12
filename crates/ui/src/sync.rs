@@ -49,6 +49,12 @@ fn services_changed(cx: &mut Cx, bar: Bar) {
         animate(cx, bar, changed);
     }
     bar.restate_stale_panel(cx);
+    // The centre is drawn on a layer above the bar's, so a panel left open
+    // under it can be neither seen nor clicked. It goes when the centre
+    // arrives, and the panel's pill asks the centre to go the other way.
+    if bar.state.update(cx, |state| state.centre_just_opened()) {
+        popup::close(cx, bar);
+    }
     island::alert::raise(cx, bar);
     // Caffeine's inhibitor is a Wayland object on the bar's own surface, so
     // the intent the service holds is turned into one here.
